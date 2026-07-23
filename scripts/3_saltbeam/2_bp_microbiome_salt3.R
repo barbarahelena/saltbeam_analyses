@@ -1,4 +1,5 @@
 # Microbiome as predictor of BP response to salt — SALT-3 Healthy + BEAM Placebo
+# PER-PROTOCOL (post-hoc)
 # Barbara Verhaar, bjh.verhaar@gmail.com
 #
 # Question: does baseline gut microbiome predict BP rise on a high-salt diet?
@@ -10,6 +11,12 @@
 #
 # SALT-3 Healthy: low = LSD, high = HSD
 # BEAM Placebo:   low = V2,  high = V4
+#
+# Per-protocol restriction (same as 1_combined_saltanalysis.R): participants
+# without a confirmed positive achieved 24h urine sodium delta are excluded
+# before the BP models are fit. Affects BEAM only — SALT-3's diet achieves a
+# positive delta in essentially everyone, while only 5/10 BEAM participants
+# with paired 24h urine data show a positive delta.
 #
 # BP outcomes: office SBP, DBP, MAP; 24h ABPM SBP, DBP; PWV (SALT-3 only)
 # Baseline abundance is CLR-transformed (per study, over its full composition,
@@ -185,6 +192,40 @@ beam_wide <- bp_beam_wide %>%
     mutate(study = "BEAM")
 
 cat(sprintf("BEAM Placebo   — %d participants\n", nrow(beam_wide)))
+
+# ══════════════════════════════════════════════════════════════════════════════
+# PER-PROTOCOL FILTER — confirmed salt exposure
+# ══════════════════════════════════════════════════════════════════════════════
+# Same achieved-delta logic as 1_combined_saltanalysis.R (SALT-3: HSD-LSD 24h
+# urine sodium from the raw export; BEAM: V4-V2, Volume x UrineSodium).
+
+salt3_delta <- read_delim("data/SALT/SALT-3_export_20250912.csv", delim = ";",
+                          show_col_types = FALSE, locale = locale(encoding = "UTF-8")) %>%
+    transmute(participant_id    = paste0("SALT3_", `Participant Id`),
+              achieved_delta_na = as.numeric(hs_ur24_sodium) - as.numeric(ls_ur24_sodium)) %>%
+    filter(!is.na(achieved_delta_na))
+
+beam_delta <- readRDS("data/BEAM/urinesamples.RDS") %>%
+    select(ID, visit, Volume) %>%
+    inner_join(readRDS("data/BEAM/lab_results.RDS") %>% select(ID, visit, UrineSodium),
+               by = c("ID", "visit")) %>%
+    filter(visit %in% c("V2", "V4")) %>%
+    mutate(total_ur24_na = Volume / 1000 * UrineSodium) %>%
+    select(participant_id = ID, visit, total_ur24_na) %>%
+    pivot_wider(names_from = visit, values_from = total_ur24_na) %>%
+    filter(!is.na(V2), !is.na(V4)) %>%
+    transmute(participant_id, achieved_delta_na = V4 - V2)
+
+pp_ids <- bind_rows(salt3_delta, beam_delta) %>%
+    filter(achieved_delta_na > 0) %>%
+    pull(participant_id)
+
+cat(sprintf("\nPer-protocol filter — SALT-3: %d/%d kept | BEAM: %d/%d kept\n",
+            sum(salt_wide$participant_id %in% pp_ids), nrow(salt_wide),
+            sum(beam_wide$participant_id %in% pp_ids), nrow(beam_wide)))
+
+salt_wide <- salt_wide %>% filter(participant_id %in% pp_ids)
+beam_wide <- beam_wide %>% filter(participant_id %in% pp_ids)
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 3 — COMBINE
