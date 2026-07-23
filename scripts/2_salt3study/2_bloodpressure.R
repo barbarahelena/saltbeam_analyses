@@ -51,11 +51,11 @@ linearmixed_bp <- function(data, var) {
       diet = factor(visit, levels = c("LSD", "HSD"))  # LSD = reference
     )
 
-  model0 <- lmer(y ~ diet * diagnosis_group + (1 | participant_id), data = data1)
+  model0 <- lmer(y ~ diet * diagnosis_group2 + (1 | participant_id), data = data1)
   anova0 <- anova(model0)
 
   model1 <- lmer(
-    y ~ diet * diagnosis_group + Age + sex + bmi + (1 | participant_id),
+    y ~ diet * diagnosis_group2 + Age + sex + bmi + (1 | participant_id),
     data = data1
   )
   anova1 <- anova(model1)
@@ -70,8 +70,8 @@ fmt_p <- function(p) {
 }
 
 pval_subtitle <- function(lmm_res) {
-  p_diet <- lmm_res$anova1["diet",                 "Pr(>F)"]
-  p_int  <- lmm_res$anova1["diet:diagnosis_group", "Pr(>F)"]
+  p_diet <- lmm_res$anova1["diet",                  "Pr(>F)"]
+  p_int  <- lmm_res$anova1["diet:diagnosis_group2", "Pr(>F)"]
   paste0(
     "Diet: p=", fmt_p(p_diet),
     "   |   Diet×Group: p=", fmt_p(p_int),
@@ -88,12 +88,12 @@ plot_bp_boxplot <- function(data, var, lmm_res, ylab, title) {
     ) %>%
     filter(!is.na(y))
 
-  colors <- pal_lancet()(2)
+  colors <- pal_d3()(2)
 
   ggplot(data1, aes(x = diet, y = y, fill = diet)) +
     geom_boxplot(outlier.shape = NA, alpha = 0.7, width = 0.55) +
     geom_jitter(width = 0.12, size = 0.9, alpha = 0.45, colour = "grey30") +
-    facet_wrap(~diagnosis_group) +
+    facet_wrap(~diagnosis_group2) +
     scale_fill_manual(values = colors) +
     labs(x = "", y = ylab, title = title, subtitle = pval_subtitle(lmm_res)) +
     theme_Publication() +
@@ -115,14 +115,14 @@ plot_bp_lines <- function(data, var, ylab, title) {
     filter(!is.na(y))
 
   summ <- data1 %>%
-    group_by(diagnosis_group, visit) %>%
+    group_by(diagnosis_group2, visit) %>%
     summarise(
       mean_y = mean(y, na.rm = TRUE),
       se_y   = sd(y, na.rm = TRUE) / sqrt(sum(!is.na(y))),
       .groups = "drop"
     )
 
-  colors <- pal_lancet()(3)
+  colors <- c("Healthy" = "#1F77B4FF", "CKD/DKD" = "#FF7F0EFF")
 
   ggplot() +
     geom_line(data = data1,
@@ -130,16 +130,16 @@ plot_bp_lines <- function(data, var, ylab, title) {
               colour = "grey75", alpha = 0.45, linewidth = 0.3) +
     geom_line(data = summ,
               mapping = aes(x = visit, y = mean_y,
-                            group = diagnosis_group, colour = diagnosis_group),
+                            group = diagnosis_group2, colour = diagnosis_group2),
               linewidth = 1.3) +
     geom_errorbar(data = summ,
                   mapping = aes(x = visit, ymin = mean_y - se_y, ymax = mean_y + se_y,
-                                colour = diagnosis_group),
+                                colour = diagnosis_group2),
                   width = 0.12, linewidth = 0.9) +
     geom_point(data = summ,
-               mapping = aes(x = visit, y = mean_y, colour = diagnosis_group),
+               mapping = aes(x = visit, y = mean_y, colour = diagnosis_group2),
                size = 3) +
-    facet_wrap(~diagnosis_group) +
+    facet_wrap(~diagnosis_group2) +
     scale_colour_manual(values = colors) +
     labs(x = "", y = ylab, title = title) +
     theme_Publication() +
@@ -169,7 +169,7 @@ run_bp_analysis <- function(df_bp, df_bp_all, subdir) {
 
   save_plot  <- make_saver(subdir)
   outdir     <- str_c("results/bloodpressure/", subdir)
-  colors_grp <- pal_lancet()(3)
+  colors_grp <- c("Healthy" = "#1F77B4FF", "CKD/DKD" = "#FF7F0EFF")
 
   # Office BP — LMM ----
   sys_res  <- df_bp %>% linearmixed_bp(mean_sys_bp)
@@ -204,9 +204,9 @@ run_bp_analysis <- function(df_bp, df_bp_all, subdir) {
   ) %>%
     mutate(
       p_diet_unadj = map_dbl(lmm, ~ .x$anova0["diet", "Pr(>F)"]),
-      p_int_unadj  = map_dbl(lmm, ~ .x$anova0["diet:diagnosis_group", "Pr(>F)"]),
+      p_int_unadj  = map_dbl(lmm, ~ .x$anova0["diet:diagnosis_group2", "Pr(>F)"]),
       p_diet_adj   = map_dbl(lmm, ~ .x$anova1["diet", "Pr(>F)"]),
-      p_int_adj    = map_dbl(lmm, ~ .x$anova1["diet:diagnosis_group", "Pr(>F)"])
+      p_int_adj    = map_dbl(lmm, ~ .x$anova1["diet:diagnosis_group2", "Pr(>F)"])
     ) %>%
     select(-lmm)
   print(lmm_summary)
@@ -293,9 +293,9 @@ run_bp_analysis <- function(df_bp, df_bp_all, subdir) {
   # ── Salt sensitivity: delta analyses ────────────────────────────────────────
 
   # Delta (HSD - LSD) per participant — office BP
-  # df_bp already has diagnosis_group; no separate join needed.
+  # df_bp already has diagnosis_group2 via baseline_cov join.
   deltas <- df_bp %>%
-    select(participant_id, visit, diagnosis_group, mean_sys_bp, mean_dia_bp, MAP) %>%
+    select(participant_id, visit, diagnosis_group2, mean_sys_bp, mean_dia_bp, MAP) %>%
     pivot_wider(names_from = visit,
                 values_from = c(mean_sys_bp, mean_dia_bp, MAP)) %>%
     filter(!is.na(mean_sys_bp_HSD), !is.na(mean_sys_bp_LSD),
@@ -306,14 +306,14 @@ run_bp_analysis <- function(df_bp, df_bp_all, subdir) {
       delta_dia = mean_dia_bp_HSD - mean_dia_bp_LSD,
       delta_map = MAP_HSD          - MAP_LSD,
       salt_sensitive = factor(
-        ifelse(delta_map >= 10, "Salt-sensitive", "Salt-resistant"),
+        ifelse(delta_map >= 8, "Salt-sensitive", "Salt-resistant"),
         levels = c("Salt-resistant", "Salt-sensitive")
       )
     ) %>%
     droplevels()
 
   delta_summary <- deltas %>%
-    group_by(diagnosis_group) %>%
+    group_by(diagnosis_group2) %>%
     summarise(
       n        = n(),
       sys_mean = round(mean(delta_sys, na.rm = TRUE), 1),
@@ -328,12 +328,12 @@ run_bp_analysis <- function(df_bp, df_bp_all, subdir) {
   write.csv2(delta_summary, str_c(outdir, "/delta_summary.csv"), row.names = FALSE)
 
   ss_props <- deltas %>%
-    group_by(diagnosis_group) %>%
+    group_by(diagnosis_group2) %>%
     summarise(n = n(), n_ss = sum(salt_sensitive == "Salt-sensitive"), .groups = "drop") %>%
     mutate(pct = n_ss / n)
   print(ss_props)
 
-  ss_tab      <- table(deltas$diagnosis_group, deltas$salt_sensitive)
+  ss_tab      <- table(deltas$diagnosis_group2, deltas$salt_sensitive)
   ss_pairwise <- pairwise_fisher_test(ss_tab, p.adjust.method = "BH")
   cat("\n=== Chi-square (overall) ===\n"); print(chisq.test(ss_tab))
   print(ss_pairwise)
@@ -341,7 +341,7 @@ run_bp_analysis <- function(df_bp, df_bp_all, subdir) {
 
   # Plot 1: Delta distributions (sys, dia, MAP) ----
   deltas_long <- deltas %>%
-    select(participant_id, diagnosis_group, salt_sensitive,
+    select(participant_id, diagnosis_group2, salt_sensitive,
            delta_sys, delta_dia, delta_map) %>%
     pivot_longer(cols = c(delta_sys, delta_dia, delta_map),
                  names_to = "outcome", values_to = "delta") %>%
@@ -351,22 +351,22 @@ run_bp_analysis <- function(df_bp, df_bp_all, subdir) {
 
   map_threshold <- data.frame(
     outcome = factor("MAP", levels = c("Systolic BP", "Diastolic BP", "MAP")),
-    yint    = 10
+    yint    = 8
   )
 
   (p_delta <- ggplot(deltas_long,
-                     aes(x = diagnosis_group, y = delta, fill = diagnosis_group)) +
+                     aes(x = diagnosis_group2, y = delta, fill = diagnosis_group2)) +
     geom_hline(yintercept = 0, colour = "grey50", linewidth = 0.5) +
     geom_hline(data = map_threshold, aes(yintercept = yint),
                colour = "#BC3C29", linetype = "dashed", linewidth = 0.7) +
     geom_boxplot(outlier.shape = NA, alpha = 0.6, width = 0.5) +
-    geom_jitter(aes(colour = diagnosis_group), width = 0.12, size = 1.2, alpha = 0.6) +
+    geom_jitter(aes(colour = diagnosis_group2), width = 0.12, size = 1.2, alpha = 0.6) +
     facet_wrap(~outcome) +
     scale_fill_manual(values  = colors_grp) +
     scale_colour_manual(values = colors_grp) +
     labs(x = "", y = "Δ BP HSD − LSD (mmHg)",
          title    = "Office BP change: High Salt vs Low Salt",
-         subtitle = "Dashed red line = 10 mmHg MAP threshold for salt sensitivity") +
+         subtitle = "Dashed red line = 8 mmHg MAP threshold for salt sensitivity") +
     theme_Publication() +
     theme(legend.position = "none",
           plot.subtitle   = element_text(size = rel(0.72), hjust = 0.5,
@@ -374,8 +374,8 @@ run_bp_analysis <- function(df_bp, df_bp_all, subdir) {
   save_plot(p_delta, "delta_distributions", width = 10, height = 5)
 
   # Plot 2: Salt sensitivity proportions ----
-  (p_ss_prop <- ggplot(ss_props, aes(x = diagnosis_group, y = pct * 100,
-                                      fill = diagnosis_group)) +
+  (p_ss_prop <- ggplot(ss_props, aes(x = diagnosis_group2, y = pct * 100,
+                                      fill = diagnosis_group2)) +
     geom_col(width = 0.55, alpha = 0.8, colour = "black", linewidth = 0.4) +
     geom_text(aes(y = pct * 100, label = paste0(n_ss, "/", n)),
               nudge_x = 0.26, hjust = 0, vjust = 0.4, size = 3.2, colour = "grey30") +
@@ -384,7 +384,7 @@ run_bp_analysis <- function(df_bp, df_bp_all, subdir) {
                        labels = function(x) paste0(x, "%")) +
     labs(x = "", y = "Salt-sensitive (%)",
          title    = "Prevalence of Salt Sensitivity by Group",
-         subtitle = paste0("Salt sensitivity: ΔMAP ≥ 10 mmHg (HSD vs LSD) | ",
+         subtitle = paste0("Salt sensitivity: ΔMAP ≥ 8 mmHg (HSD vs LSD) | ",
                            "Overall chi-square p=", fmt_p(chisq.test(ss_tab)$p.value))) +
     theme_Publication() +
     theme(legend.position = "none",
@@ -394,10 +394,10 @@ run_bp_analysis <- function(df_bp, df_bp_all, subdir) {
 
   # Plot 3: Individual MAP deltas by salt sensitivity status ----
   (p_ss_indiv <- ggplot(deltas,
-                         aes(x = diagnosis_group, y = delta_map,
+                         aes(x = diagnosis_group2, y = delta_map,
                              colour = salt_sensitive, shape = salt_sensitive)) +
     geom_hline(yintercept = 0,  colour = "grey60", linewidth = 0.5) +
-    geom_hline(yintercept = 10, colour = "#BC3C29", linetype = "dashed", linewidth = 0.7) +
+    geom_hline(yintercept = 8, colour = "#BC3C29", linetype = "dashed", linewidth = 0.7) +
     geom_jitter(width = 0.18, size = 2.5, alpha = 0.8) +
     scale_colour_manual(values = c("Salt-resistant" = "grey50",
                                     "Salt-sensitive" = "#BC3C29"), name = NULL) +
@@ -405,7 +405,7 @@ run_bp_analysis <- function(df_bp, df_bp_all, subdir) {
                        name = NULL) +
     labs(x = "", y = "Δ MAP HSD − LSD (mmHg)",
          title    = "Individual MAP Change by Group",
-         subtitle = "Red dashed line = 10 mmHg threshold | triangles = salt-sensitive") +
+         subtitle = "Red dashed line = 8 mmHg threshold | triangles = salt-sensitive") +
     theme_Publication() +
     theme(legend.position = "bottom",
           plot.subtitle   = element_text(size = rel(0.72), hjust = 0.5,
@@ -418,7 +418,7 @@ run_bp_analysis <- function(df_bp, df_bp_all, subdir) {
                  "mean_night_sys_ABPM", "mean_night_dia_ABPM")
 
   deltas_abpm <- df_bp %>%
-    select(participant_id, visit, diagnosis_group, all_of(abpm_vars)) %>%
+    select(participant_id, visit, diagnosis_group2, all_of(abpm_vars)) %>%
     pivot_wider(names_from = visit, values_from = all_of(abpm_vars)) %>%
     filter(if_all(everything(), ~ !is.na(.x))) %>%
     mutate(
@@ -432,7 +432,7 @@ run_bp_analysis <- function(df_bp, df_bp_all, subdir) {
     droplevels()
 
   deltas_abpm_long <- deltas_abpm %>%
-    select(participant_id, diagnosis_group, starts_with("delta_")) %>%
+    select(participant_id, diagnosis_group2, starts_with("delta_")) %>%
     pivot_longer(cols = starts_with("delta_"), names_to = "outcome", values_to = "delta") %>%
     mutate(outcome = factor(outcome,
                             levels = c("delta_24h_sys", "delta_24h_dia",
@@ -443,10 +443,10 @@ run_bp_analysis <- function(df_bp, df_bp_all, subdir) {
                                        "Nighttime Systolic", "Nighttime Diastolic")))
 
   (p_delta_abpm <- ggplot(deltas_abpm_long,
-                           aes(x = diagnosis_group, y = delta, fill = diagnosis_group)) +
+                           aes(x = diagnosis_group2, y = delta, fill = diagnosis_group2)) +
     geom_hline(yintercept = 0, colour = "grey50", linewidth = 0.5) +
     geom_boxplot(outlier.shape = NA, alpha = 0.6, width = 0.5) +
-    geom_jitter(aes(colour = diagnosis_group), width = 0.12, size = 1.2, alpha = 0.6) +
+    geom_jitter(aes(colour = diagnosis_group2), width = 0.12, size = 1.2, alpha = 0.6) +
     facet_wrap(~outcome, ncol = 2) +
     scale_fill_manual(values  = colors_grp) +
     scale_colour_manual(values = colors_grp) +
@@ -454,7 +454,7 @@ run_bp_analysis <- function(df_bp, df_bp_all, subdir) {
          title = "ABPM change: High Salt vs Low Salt") +
     theme_Publication() +
     theme(legend.position = "none"))
-  save_plot(p_delta_abpm, "delta_abpm", width = 8, height = 10)
+  save_plot(p_delta_abpm, "delta_abpm", width = 6, height = 10)
 
   message("Salt sensitivity analyses complete for: ", subdir)
 }
@@ -465,7 +465,13 @@ bp   <- readRDS("data/processed_data/SALT3_long_bp.rds")
 
 baseline_cov <- demo %>%
   filter(visit == "screening") %>%
-  select(participant_id, Age, sex, bmi, diagnosis_group)
+  mutate(
+    diagnosis_group2 = case_when(
+      diagnosis_group == "Healthy"          ~ "Healthy",
+      diagnosis_group %in% c("CKD", "DKD") ~ "CKD/DKD"
+    ) %>% factor(levels = c("Healthy", "CKD/DKD"))
+  ) %>%
+  select(participant_id, Age, sex, bmi, diagnosis_group, diagnosis_group2)
 
 df_bp <- bp %>%
   filter(visit %in% c("HSD", "LSD")) %>%
