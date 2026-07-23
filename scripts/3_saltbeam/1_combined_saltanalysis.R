@@ -7,8 +7,14 @@
 #
 # Section 1: Beta diversity (Bray-Curtis PCoA + PERMANOVA)
 # Section 2: Alpha diversity (Shannon LMM)
-# Section 3: LMMs per species (salt_condition + study + (1|participant_id))
-#            Directional FDR: applied within contrast × direction
+# Section 3: Two-stage meta-analysis per species —
+#            (1) y ~ salt_condition + (1|participant_id) fit separately in
+#                SALT-3 and BEAM (CLR-transformed abundance)
+#            (2) per-study estimate/SE pooled via random-effects
+#                (DerSimonian-Laird) meta-analysis
+#            Species must clear the prevalence filter independently in BOTH
+#            studies to be tested at all; FDR is applied once across the
+#            pooled p-values (no splitting by effect direction)
 
 library(tidyverse)
 library(ggthemes)
@@ -18,6 +24,7 @@ library(vegan)
 library(ape)
 library(lme4)
 library(lmerTest)
+library(metafor)
 
 # ── Theme ──────────────────────────────────────────────────────────────────────
 theme_Publication <- function(base_size = 14, base_family = "sans") {
@@ -27,8 +34,8 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
             plot.title       = element_text(face = "bold", size = rel(0.8), hjust = 0.5),
             plot.subtitle    = element_text(hjust = 0.5, size = rel(0.7)),
             text             = element_text(),
-            panel.background = element_rect(colour = NA),
-            plot.background  = element_rect(colour = NA),
+            panel.background = element_rect(colour = NA, fill = NA),
+            plot.background  = element_rect(colour = NA, fill = NA),
             panel.border     = element_rect(colour = NA),
             axis.title       = element_text(face = "bold", size = rel(0.8)),
             axis.title.y     = element_text(angle = 90, vjust = 2),
@@ -232,105 +239,134 @@ ggsave("results/microbiome/combined/shannon_combined.pdf", p_shannon,
 cat("Saved: shannon_combined.pdf\n")
 
 # ══════════════════════════════════════════════════════════════════════════════
-# SECTION 3: LMMs PER SPECIES
+# SECTION 3: TWO-STAGE META-ANALYSIS PER SPECIES
 # ══════════════════════════════════════════════════════════════════════════════
 
-# ── Prevalence filter ──────────────────────────────────────────────────────────
 df_wide <- as.data.frame(mat) %>%
     rownames_to_column("sample_id") %>%
     left_join(meta, by = "sample_id")
 
-abund_thr  <- 0.05
-prev_thr   <- 0.20
+# ── CLR-transform ──────────────────────────────────────────────────────────────
+# Centered log-ratio, computed over the full composition (all species, incl.
+# unclassified GGB bins) so the per-sample geometric mean reflects the true
+# simplex, not just the subset of species later tested.
+mat_allsp_full <- mp_raw %>%
+    filter(grepl("\\|s__[^|]+$", clade_name)) %>%
+    mutate(Tax = sub(".*\\|", "", clade_name)) %>%
+    select(-clade_name) %>%
+    column_to_rownames("Tax") %>%
+    t() %>%
+    as.data.frame()
+
+clr_pseudo <- 0.01
+all_species_cols <- colnames(mat_allsp_full)
+
+clr_log_mat <- log2(as.matrix(mat_allsp_full[meta$sample_id, all_species_cols]) + clr_pseudo)
+clr_mat     <- clr_log_mat - rowMeans(clr_log_mat)
+colnames(clr_mat) <- all_species_cols
+
+mat_clr <- as_tibble(clr_mat, rownames = "sample_id")
+
+df_clr <- meta %>% left_join(mat_clr, by = "sample_id")
+
+# ── Prevalence filter — must pass independently in BOTH studies ───────────────
+# Reduces the species tested to those with adequate signal in each cohort,
+# which shrinks the FDR family size without touching the p-values themselves
+# (the filter uses raw abundance, not the test statistic).
+abund_thr <- 0.05
+prev_thr  <- 0.20
 species_cols <- colnames(mat)
 species_cols <- species_cols[!grepl("^s__GGB", species_cols)]
 
-prev_in_cond <- function(cond, sp) {
-    sub_df <- df_wide %>% filter(salt_condition == cond)
+prev_in_study_cond <- function(study_name, cond, sp) {
+    sub_df <- df_wide %>% filter(study == study_name, salt_condition == cond)
     if (nrow(sub_df) == 0) return(FALSE)
     sum(sub_df[[sp]] > abund_thr, na.rm = TRUE) / nrow(sub_df) >= prev_thr
 }
 
-pass <- vapply(species_cols, function(sp)
-    prev_in_cond("low", sp) | prev_in_cond("high", sp), logical(1))
-species_keep <- species_cols[pass]
-cat(sprintf("\nSpecies after prevalence filter: %d / %d\n",
-            length(species_keep), length(species_cols)))
+pass_salt3 <- vapply(species_cols, function(sp)
+    prev_in_study_cond("SALT3", "low", sp) | prev_in_study_cond("SALT3", "high", sp),
+    logical(1))
+pass_beam <- vapply(species_cols, function(sp)
+    prev_in_study_cond("BEAM", "low", sp) | prev_in_study_cond("BEAM", "high", sp),
+    logical(1))
 
-# ── Log-transform ──────────────────────────────────────────────────────────────
-df_log <- df_wide %>%
-    mutate(across(all_of(species_keep), ~ log2(. + 0.01)))
+species_keep <- species_cols[pass_salt3 & pass_beam]
+cat(sprintf("\nSpecies passing prevalence filter — SALT3: %d | BEAM: %d | both: %d / %d\n",
+            sum(pass_salt3), sum(pass_beam), length(species_keep), length(species_cols)))
 
-# ── LMM function ──────────────────────────────────────────────────────────────
-# Model: y ~ salt_condition + study + (1|participant_id)
-# salt_condition reference = "low"; study reference = "SALT3"
-run_lmm <- function(df, species) {
-    p_col   <- "Pr(>|t|)"
-    results <- lapply(species, function(sp) {
-        df$y <- df[[sp]]
-        fit  <- tryCatch(
-            suppressWarnings(lmer(y ~ salt_condition + study + (1 | participant_id),
-                                  data = df, REML = FALSE)),
-            error = function(e) NULL
-        )
-        if (is.null(fit)) return(NULL)
-        coef_tab      <- summary(fit)$coefficients
-        if (!p_col %in% colnames(coef_tab)) return(NULL)
-        contrast_rows <- grep("^salt_condition", rownames(coef_tab))
-        if (length(contrast_rows) == 0) return(NULL)
-        lapply(contrast_rows, function(r) {
-            tibble(
-                species  = sp,
-                Tax      = gsub("_", " ", sub("s__", "", sp)),
-                contrast = sub("^salt_condition", "", rownames(coef_tab)[r]),
-                estimate = round(coef_tab[r, 1], 4),
-                se       = round(coef_tab[r, 2], 4),
-                ci_low   = round(coef_tab[r, 1] - 1.96 * coef_tab[r, 2], 4),
-                ci_high  = round(coef_tab[r, 1] + 1.96 * coef_tab[r, 2], 4),
-                pval     = round(coef_tab[r, p_col], 5)
-            )
-        }) %>% bind_rows()
-    })
-    res_tbl <- bind_rows(results)
-    if (nrow(res_tbl) == 0 || !"contrast" %in% names(res_tbl)) {
-        return(tibble(species = character(), Tax = character(),
-                      contrast = character(), estimate = numeric(),
-                      se = numeric(), ci_low = numeric(), ci_high = numeric(),
-                      pval = numeric(), qval = numeric()))
-    }
-    res_tbl %>%
-        mutate(sig = case_when(
-            pval < 0.001 ~ "***",
-            pval < 0.01  ~ "**",
-            pval < 0.05  ~ "*",
-            TRUE         ~ ""
-        )) %>%
-        arrange(contrast, pval)
+# ── Per-study LMM: y ~ salt_condition + (1|participant_id) ────────────────────
+fit_study_lmm <- function(df_study, sp) {
+    p_col      <- "Pr(>|t|)"
+    df_study$y <- df_study[[sp]]
+    fit <- tryCatch(
+        suppressWarnings(lmer(y ~ salt_condition + (1 | participant_id),
+                              data = df_study, REML = FALSE)),
+        error = function(e) NULL
+    )
+    if (is.null(fit)) return(c(estimate = NA_real_, se = NA_real_, pval = NA_real_))
+    coef_tab <- summary(fit)$coefficients
+    if (!p_col %in% colnames(coef_tab)) return(c(estimate = NA_real_, se = NA_real_, pval = NA_real_))
+    r <- grep("^salt_conditionhigh$", rownames(coef_tab))
+    if (length(r) == 0) return(c(estimate = NA_real_, se = NA_real_, pval = NA_real_))
+    c(estimate = coef_tab[r, "Estimate"], se = coef_tab[r, "Std. Error"], pval = coef_tab[r, p_col])
 }
 
-# Directional FDR within each contrast × direction
-add_directional_fdr <- function(res) {
-    if (nrow(res) == 0) return(res %>% mutate(qval = numeric()))
-    res %>%
-        mutate(direction = if_else(estimate > 0, "increased", "decreased")) %>%
-        group_by(contrast, direction) %>%
-        mutate(qval = p.adjust(pval, method = "fdr")) %>%
-        ungroup() %>%
-        select(-direction) %>%
-        arrange(contrast, pval)
+df_salt3 <- df_clr %>% filter(study == "SALT3")
+df_beam  <- df_clr %>% filter(study == "BEAM")
+
+cat("\nRunning per-study LMMs + random-effects meta-analysis...\n")
+meta_results <- lapply(species_keep, function(sp) {
+    r_salt3 <- fit_study_lmm(df_salt3, sp)
+    r_beam  <- fit_study_lmm(df_beam,  sp)
+    if (anyNA(r_salt3[c("estimate", "se")]) || anyNA(r_beam[c("estimate", "se")])) return(NULL)
+
+    rma_fit <- tryCatch(
+        rma(yi = c(r_salt3["estimate"], r_beam["estimate"]),
+            sei = c(r_salt3["se"], r_beam["se"]),
+            method = "DL"),
+        error = function(e) NULL
+    )
+    if (is.null(rma_fit)) return(NULL)
+
+    tibble(
+        species    = sp,
+        Tax        = gsub("_", " ", sub("s__", "", sp)),
+        est_salt3  = round(unname(r_salt3["estimate"]), 4),
+        se_salt3   = round(unname(r_salt3["se"]), 4),
+        pval_salt3 = round(unname(r_salt3["pval"]), 5),
+        est_beam   = round(unname(r_beam["estimate"]), 4),
+        se_beam    = round(unname(r_beam["se"]), 4),
+        pval_beam  = round(unname(r_beam["pval"]), 5),
+        estimate   = round(as.numeric(rma_fit$b), 4),
+        se         = round(rma_fit$se, 4),
+        ci_low     = round(rma_fit$ci.lb, 4),
+        ci_high    = round(rma_fit$ci.ub, 4),
+        pval       = round(rma_fit$pval, 5),
+        i2         = round(rma_fit$I2, 1),
+        het_pval   = round(rma_fit$QEp, 4)
+    )
+})
+
+res_all <- bind_rows(meta_results)
+if (nrow(res_all) > 0) {
+    res_all <- res_all %>%
+        mutate(qval = p.adjust(pval, method = "fdr"),
+               sig  = case_when(pval < 0.001 ~ "***", pval < 0.01 ~ "**",
+                                pval < 0.05 ~ "*", TRUE ~ "")) %>%
+        arrange(pval)
 }
 
-cat("\nRunning LMMs — combined analysis...\n")
-res_all <- run_lmm(df_log, species_keep) %>% add_directional_fdr()
-
-cat("Significant (p < 0.05) by contrast:\n")
-print(res_all %>% filter(pval < 0.05) %>% count(contrast))
+cat(sprintf("Meta-analysed species: %d / %d (rest failed to converge in one study)\n",
+            nrow(res_all), length(species_keep)))
+cat(sprintf("Significant (p < 0.05): %d | (q < 0.05): %d\n",
+            sum(res_all$pval < 0.05, na.rm = TRUE), sum(res_all$qval < 0.05, na.rm = TRUE)))
 
 write.csv2(res_all, "results/microbiome/combined/lmm_results_combined.csv",
            row.names = FALSE)
 
 # ── Plot helpers ───────────────────────────────────────────────────────────────
-make_plot_combined <- function(sp, taxname, df, pval, qval) {
+make_plot_combined <- function(sp, taxname, df, pval, qval, i2) {
     df$y    <- df[[sp]]
     df_plot <- df %>% filter(!is.na(y))
 
@@ -351,9 +387,10 @@ make_plot_combined <- function(sp, taxname, df, pval, qval) {
         scale_fill_manual(values = cond_colors, guide = "none") +
         labs(
             title    = taxname,
-            subtitle = sprintf("p = %s | q = %s", fmt_p(pval), fmt_p(qval)),
+            subtitle = sprintf("Meta-analysis: p = %s | q = %s | I² = %s%%",
+                               fmt_p(pval), fmt_p(qval), formatC(i2, digits = 0, format = "f")),
             x        = "",
-            y        = "log₂(rel. abundance + 0.01)"
+            y        = "CLR abundance"
         ) +
         theme_Publication()
 }
@@ -374,17 +411,17 @@ plot_group <- function(res_sub, df_sub, filename) {
     if (nrow(res_sub) == 0) return(invisible(NULL))
     plist <- lapply(seq_len(nrow(res_sub)), function(i)
         make_plot_combined(res_sub$species[i], res_sub$Tax[i],
-                           df_sub, res_sub$pval[i], res_sub$qval[i]))
+                           df_sub, res_sub$pval[i], res_sub$qval[i], res_sub$i2[i]))
     arrange_and_save(plist, filename)
     message(sprintf("  Saved %d plots — %s", nrow(res_sub), basename(filename)))
 }
 
-# ── Directional plots: high vs low ────────────────────────────────────────────
-hi_up   <- res_all %>% filter(contrast == "high", pval < 0.05, estimate > 0) %>% arrange(pval)
-hi_down <- res_all %>% filter(contrast == "high", pval < 0.05, estimate < 0) %>% arrange(pval)
-cat(sprintf("\nHigh vs low — increased: %d, decreased: %d\n",
+# ── Plots: pooled high vs low, split by direction of the meta-analytic effect ──
+hi_up   <- res_all %>% filter(pval < 0.05, estimate > 0) %>% arrange(pval)
+hi_down <- res_all %>% filter(pval < 0.05, estimate < 0) %>% arrange(pval)
+cat(sprintf("\nHigh vs low (meta-analysed) — increased: %d, decreased: %d\n",
             nrow(hi_up), nrow(hi_down)))
-plot_group(hi_up,   df_log, "results/microbiome/combined/lmm_plots_high_increased.pdf")
-plot_group(hi_down, df_log, "results/microbiome/combined/lmm_plots_high_decreased.pdf")
+plot_group(hi_up,   df_clr, "results/microbiome/combined/lmm_plots_high_increased.pdf")
+plot_group(hi_down, df_clr, "results/microbiome/combined/lmm_plots_high_decreased.pdf")
 
 message("\nDone. All outputs written to results/microbiome/combined/")

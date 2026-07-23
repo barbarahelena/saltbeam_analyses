@@ -12,12 +12,25 @@
 # BEAM Placebo:   low = V2,  high = V4
 #
 # BP outcomes: office SBP, DBP, MAP; 24h ABPM SBP, DBP; PWV (SALT-3 only)
-# FDR applied within each outcome × direction of effect
+# Baseline abundance is CLR-transformed (per study, over its full composition,
+# incl. unclassified GGB bins); FDR is applied once per outcome across all
+# species tested (no splitting by effect direction)
 
 library(tidyverse)
 library(ggthemes)
 library(ggpubr)
 library(ggsci)
+
+clr_pseudo <- 0.01
+
+# Centered log-ratio over the full composition (all species incl. unclassified
+# GGB bins) so the per-sample geometric mean reflects the true simplex.
+clr_transform_wide <- function(wide_df, id_col) {
+    species_cols <- setdiff(names(wide_df), id_col)
+    log_mat <- log2(as.matrix(wide_df[, species_cols]) + clr_pseudo)
+    clr_mat <- log_mat - rowMeans(log_mat)
+    bind_cols(wide_df[id_col], as_tibble(clr_mat))
+}
 
 # ── Theme ──────────────────────────────────────────────────────────────────────
 theme_Publication <- function(base_size = 14, base_family = "sans") {
@@ -27,8 +40,8 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
             plot.title       = element_text(face = "bold", size = rel(0.8), hjust = 0.5),
             plot.subtitle    = element_text(hjust = 0.5, size = rel(0.7)),
             text             = element_text(),
-            panel.background = element_rect(colour = NA),
-            plot.background  = element_rect(colour = NA),
+            panel.background = element_rect(colour = NA, fill = NA),
+            plot.background  = element_rect(colour = NA, fill = NA),
             panel.border     = element_rect(colour = NA),
             axis.title       = element_text(face = "bold", size = rel(0.8)),
             axis.title.y     = element_text(angle = 90, vjust = 2),
@@ -90,9 +103,8 @@ bp_salt_wide <- readRDS("data/processed_data/SALT3_long_bp.rds") %>%
 mp_salt_raw <- read_tsv("data/processed_data/metaphlan_salt.txt",
                         show_col_types = FALSE)
 
-mp_salt <- mp_salt_raw %>%
-    filter(grepl("\\|s__[^|]+$", clade_name),
-           !grepl("\\|s__GGB", clade_name)) %>%
+mp_salt_raw_abund <- mp_salt_raw %>%
+    filter(grepl("\\|s__[^|]+$", clade_name)) %>%
     mutate(Tax = sub(".*\\|", "", clade_name)) %>%
     select(-clade_name) %>%
     pivot_longer(-Tax, names_to = "sample_id", values_to = "Abundance") %>%
@@ -101,6 +113,8 @@ mp_salt <- mp_salt_raw %>%
     mutate(participant_id = str_remove(sample_id, "_LSD$") %>%
                str_replace("^S", "SALT3_")) %>%
     select(-sample_id)
+
+mp_salt <- clr_transform_wide(mp_salt_raw_abund, "participant_id")
 
 salt_wide <- bp_salt_wide %>%
     inner_join(demo_salt, by = "participant_id") %>%
@@ -153,9 +167,8 @@ bp_beam_wide <- bp_office_beam %>%
 mp_beam_raw <- read_tsv("data/processed_data/metaphlan_beam.txt",
                         show_col_types = FALSE)
 
-mp_beam <- mp_beam_raw %>%
-    filter(grepl("\\|s__[^|]+$", clade_name),
-           !grepl("\\|s__GGB", clade_name)) %>%
+mp_beam_raw_abund <- mp_beam_raw %>%
+    filter(grepl("\\|s__[^|]+$", clade_name)) %>%
     mutate(Tax = sub(".*\\|", "", clade_name)) %>%
     select(-clade_name) %>%
     pivot_longer(-Tax, names_to = "sample_id", values_to = "Abundance") %>%
@@ -163,6 +176,8 @@ mp_beam <- mp_beam_raw %>%
     pivot_wider(names_from = Tax, values_from = Abundance, values_fill = 0) %>%
     mutate(participant_id = str_remove(sample_id, "_V2$")) %>%
     select(-sample_id)
+
+mp_beam <- clr_transform_wide(mp_beam_raw_abund, "participant_id")
 
 beam_wide <- bp_beam_wide %>%
     inner_join(demo_beam, by = "participant_id") %>%
@@ -186,28 +201,33 @@ species_common <- species_common[!grepl("^s__GGB", species_common)]
 cat(sprintf("Species — SALT-3: %d | BEAM: %d | common: %d\n",
             length(species_salt), length(species_beam), length(species_common)))
 
-df_wide <- bind_rows(
+df_clr <- bind_rows(
     salt_wide %>% select(all_of(c(meta_cols, delta_cols, species_common))),
     beam_wide %>% select(all_of(c(meta_cols, delta_cols, species_common)))
 ) %>%
     mutate(study = factor(study, levels = c("SALT-3", "BEAM")))
 
-cat(sprintf("Combined — %d participants total\n", nrow(df_wide)))
+cat(sprintf("Combined — %d participants total\n", nrow(df_clr)))
 
-# ── Prevalence filter (baseline abundance across all participants) ──────────────
+# ── Prevalence filter ──────────────────────────────────────────────────────────
+# Uses raw baseline abundance (not the CLR values) so the filter stays
+# independent of the transform used for testing.
+df_raw <- bind_rows(
+    mp_salt_raw_abund %>% select(participant_id, all_of(species_common)) %>%
+        left_join(salt_wide %>% select(participant_id, study), by = "participant_id"),
+    mp_beam_raw_abund %>% select(participant_id, all_of(species_common)) %>%
+        left_join(beam_wide %>% select(participant_id, study), by = "participant_id")
+)
+
 abund_thr <- 0.1
 prev_thr  <- 0.30
 
 pass <- vapply(species_common, function(sp)
-    sum(df_wide[[sp]] > abund_thr, na.rm = TRUE) / nrow(df_wide) >= prev_thr,
+    sum(df_raw[[sp]] > abund_thr, na.rm = TRUE) / nrow(df_raw) >= prev_thr,
     logical(1))
 species_keep <- species_common[pass]
 cat(sprintf("Species after prevalence filter: %d / %d\n",
             length(species_keep), length(species_common)))
-
-# ── Log-transform baseline species ────────────────────────────────────────────
-df_log <- df_wide %>%
-    mutate(across(all_of(species_keep), ~ log2(. + 0.01)))
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 4 — LINEAR MODEL LOOP
@@ -233,13 +253,13 @@ for (bp_var in names(bp_outcomes)) {
     lm_list <- list()
 
     for (sp in species_keep) {
-        df_log$y <- df_log[[bp_var]]
-        df_log$x <- df_log[[sp]]
+        df_clr$y <- df_clr[[bp_var]]
+        df_clr$x <- df_clr[[sp]]
 
-        if (sum(!is.na(df_log$y)) < 10) next
+        if (sum(!is.na(df_clr$y)) < 10) next
 
         fit <- tryCatch(
-            lm(y ~ x + Age + sex + study, data = df_log),
+            lm(y ~ x + Age + sex + study, data = df_clr),
             error = function(e) NULL
         )
         if (is.null(fit)) next
@@ -268,11 +288,7 @@ for (bp_var in names(bp_outcomes)) {
     }
 
     res <- bind_rows(lm_list) %>%
-        mutate(direction = if_else(estimate > 0, "positive", "negative")) %>%
-        group_by(direction) %>%
         mutate(qval = p.adjust(pval, method = "fdr")) %>%
-        ungroup() %>%
-        select(-direction) %>%
         arrange(pval)
 
     all_results[[bp_var]] <- res
@@ -309,7 +325,7 @@ make_scatter <- function(df, sp, taxname, bp_var, bp_label, pval, qval) {
         labs(
             title    = taxname,
             subtitle = sprintf("%s | p = %s, q = %s", bp_label, fmt_p(pval), fmt_p(qval)),
-            x        = "log₂(rel. abundance at baseline + 0.01)",
+            x        = "CLR abundance (baseline)",
             y        = bp_label
         ) +
         theme_Publication()
@@ -339,7 +355,7 @@ for (bp_var in names(all_results)) {
 
     if (nrow(sig_pos) > 0) {
         plist <- lapply(seq_len(nrow(sig_pos)), function(i)
-            make_scatter(df_log, sig_pos$species[i], sig_pos$Tax[i],
+            make_scatter(df_clr, sig_pos$species[i], sig_pos$Tax[i],
                          bp_var, bp_label, sig_pos$pval[i], sig_pos$qval[i]))
         arrange_and_save(
             plist,
@@ -349,7 +365,7 @@ for (bp_var in names(all_results)) {
 
     if (nrow(sig_neg) > 0) {
         plist <- lapply(seq_len(nrow(sig_neg)), function(i)
-            make_scatter(df_log, sig_neg$species[i], sig_neg$Tax[i],
+            make_scatter(df_clr, sig_neg$species[i], sig_neg$Tax[i],
                          bp_var, bp_label, sig_neg$pval[i], sig_neg$qval[i]))
         arrange_and_save(
             plist,
