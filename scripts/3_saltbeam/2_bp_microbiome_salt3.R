@@ -260,7 +260,7 @@ df_raw <- bind_rows(
         left_join(beam_wide %>% select(participant_id, study), by = "participant_id")
 )
 
-abund_thr <- 0.1
+abund_thr <- 0.05
 prev_thr  <- 0.30
 
 pass <- vapply(species_common, function(sp)

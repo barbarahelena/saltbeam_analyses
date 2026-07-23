@@ -325,7 +325,7 @@ df_clr <- meta %>% left_join(mat_clr, by = "sample_id")
 # Applied on the pooled sample rather than independently per study: with only
 # 5 per-protocol BEAM participants, a per-study bar could be cleared by a
 # species detected in a single BEAM participant.
-abund_thr <- 0.1
+abund_thr <- 0.05
 prev_thr  <- 0.30
 species_cols <- colnames(mat)
 species_cols <- species_cols[!grepl("^s__GGB", species_cols)]
