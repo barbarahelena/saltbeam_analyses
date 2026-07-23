@@ -22,9 +22,11 @@
 #            y ~ salt_condition + study + (1|participant_id), CLR-transformed
 #            abundance. The low ITT heterogeneity justifies pooling instead of
 #            the two-stage per-study + random-effects meta-analysis.
-#            Species must clear the prevalence filter independently in BOTH
-#            studies to be tested at all; FDR is applied once across all
-#            p-values (no splitting by effect direction)
+#            Species are selected via a prevalence filter applied to the
+#            pooled sample (not per study — with only 5 per-protocol BEAM
+#            participants, a per-study bar is too easily cleared on the BEAM
+#            side alone); FDR is applied once across all p-values (no
+#            splitting by effect direction)
 
 library(tidyverse)
 library(ggthemes)
@@ -273,11 +275,12 @@ write.csv2(as.data.frame(alpha_coef),
 p_shannon <- ggplot(shannon_df,
                     aes(x = salt_condition, y = shannon, fill = salt_condition)) +
     geom_boxplot(alpha = 0.5, outlier.shape = NA) +
-    geom_jitter(colour = "grey30", width = 0.15, size = 1.5, alpha = 0.8) +
-    facet_wrap(~study) +
+    geom_jitter(aes(shape = study), colour = "grey30",
+               position = position_jitter(width = 0.15, seed = 1), size = 1.5, alpha = 0.8) +
     scale_fill_manual(values = cond_colors, guide = "none") +
+    scale_shape_manual(values = c("SALT3" = 16, "BEAM" = 17), name = "Study") +
     labs(x = "", y = "Shannon diversity",
-         title = "Alpha diversity by salt condition and study") +
+         title = "Alpha diversity by salt condition (pooled)") +
     theme_Publication()
 
 ggsave("results/microbiome/combined/shannon_combined.pdf", p_shannon,
@@ -315,31 +318,30 @@ mat_clr <- as_tibble(clr_mat, rownames = "sample_id")
 
 df_clr <- meta %>% left_join(mat_clr, by = "sample_id")
 
-# ── Prevalence filter — must pass independently in BOTH studies ───────────────
-# Reduces the species tested to those with adequate signal in each cohort,
-# which shrinks the FDR family size without touching the p-values themselves
-# (the filter uses raw abundance, not the test statistic).
+# ── Prevalence filter — pooled across both studies ─────────────────────────────
+# Reduces the species tested to those with adequate signal in the pooled
+# per-protocol sample, which shrinks the FDR family size without touching the
+# p-values themselves (the filter uses raw abundance, not the test statistic).
+# Applied on the pooled sample rather than independently per study: with only
+# 5 per-protocol BEAM participants, a per-study bar could be cleared by a
+# species detected in a single BEAM participant.
 abund_thr <- 0.05
 prev_thr  <- 0.20
 species_cols <- colnames(mat)
 species_cols <- species_cols[!grepl("^s__GGB", species_cols)]
 
-prev_in_study_cond <- function(study_name, cond, sp) {
-    sub_df <- df_wide %>% filter(study == study_name, salt_condition == cond)
+prev_in_cond <- function(cond, sp) {
+    sub_df <- df_wide %>% filter(salt_condition == cond)
     if (nrow(sub_df) == 0) return(FALSE)
     sum(sub_df[[sp]] > abund_thr, na.rm = TRUE) / nrow(sub_df) >= prev_thr
 }
 
-pass_salt3 <- vapply(species_cols, function(sp)
-    prev_in_study_cond("SALT3", "low", sp) | prev_in_study_cond("SALT3", "high", sp),
-    logical(1))
-pass_beam <- vapply(species_cols, function(sp)
-    prev_in_study_cond("BEAM", "low", sp) | prev_in_study_cond("BEAM", "high", sp),
-    logical(1))
+pass <- vapply(species_cols, function(sp)
+    prev_in_cond("low", sp) | prev_in_cond("high", sp), logical(1))
 
-species_keep <- species_cols[pass_salt3 & pass_beam]
-cat(sprintf("\nSpecies passing prevalence filter — SALT3: %d | BEAM: %d | both: %d / %d\n",
-            sum(pass_salt3), sum(pass_beam), length(species_keep), length(species_cols)))
+species_keep <- species_cols[pass]
+cat(sprintf("\nSpecies passing prevalence filter (pooled): %d / %d\n",
+            length(species_keep), length(species_cols)))
 
 # ── One-stage pooled LMM: y ~ salt_condition + study + (1|participant_id) ─────
 # Replaces the two-stage per-study + random-effects meta-analysis used in the
@@ -403,13 +405,13 @@ make_plot_combined <- function(sp, taxname, df, pval, qval) {
                   colour = "grey60", alpha = 0.5, linewidth = 0.4) +
         geom_boxplot(aes(fill = salt_condition), alpha = 0.45,
                      outlier.shape = NA, width = 0.55) +
-        geom_point(colour = "grey30", size = 1.2, alpha = 0.8,
+        geom_point(aes(shape = study), colour = "grey30", size = 1.2, alpha = 0.8,
                    position = position_jitter(width = 0.08, seed = 1)) +
-        facet_wrap(~study, scales = "free_x") +
         scale_fill_manual(values = cond_colors, guide = "none") +
+        scale_shape_manual(values = c("SALT3" = 16, "BEAM" = 17), name = "Study") +
         labs(
             title    = taxname,
-            subtitle = sprintf("Per-protocol: p = %s | q = %s", fmt_p(pval), fmt_p(qval)),
+            subtitle = sprintf("Per-protocol (pooled): p = %s | q = %s", fmt_p(pval), fmt_p(qval)),
             x        = "",
             y        = "CLR abundance"
         ) +
