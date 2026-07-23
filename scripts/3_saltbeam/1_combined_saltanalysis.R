@@ -19,7 +19,7 @@
 # Section 1: Beta diversity (Bray-Curtis PCoA + PERMANOVA)
 # Section 2: Alpha diversity (Shannon LMM)
 # Section 3: One-stage pooled LMM per species —
-#            y ~ salt_condition + study + (1|participant_id), CLR-transformed
+#            y ~ salt_condition + study + (1|participant_id), log10-transformed
 #            abundance. The low ITT heterogeneity justifies pooling instead of
 #            the two-stage per-study + random-effects meta-analysis.
 #            Species are selected via a prevalence filter applied to the
@@ -201,6 +201,8 @@ arrows_hi <- centroids %>%
     filter(!is.na(PC1_low) & !is.na(PC1_high))
 
 p_pcoa <- ggplot(pcoa_df, aes(x = PC1, y = PC2)) +
+    stat_ellipse(aes(group = salt_condition, linetype = salt_condition),
+                colour = "grey40", linewidth = 0.5, type = "norm", level = 0.68) +
     geom_segment(data = arrows_hi,
                  aes(x = PC1_low, y = PC2_low, xend = PC1_high, yend = PC2_high,
                      colour = study),
@@ -211,6 +213,8 @@ p_pcoa <- ggplot(pcoa_df, aes(x = PC1, y = PC2)) +
                         name = "Study") +
     scale_shape_manual(values = c("low" = 19, "high" = 17),
                        name = "Salt condition") +
+    scale_linetype_manual(values = c("low" = "dashed", "high" = "solid"),
+                          name = "Salt condition") +
     labs(x = sprintf("PC1 (%.1f%%)", pct[1]),
          y = sprintf("PC2 (%.1f%%)", pct[2]),
          title = "Bray-Curtis PCoA — SALT-3 + BEAM combined") +
@@ -243,7 +247,8 @@ dist_df <- meta %>%
 
 p_dist <- ggplot(dist_df, aes(x = study, y = bc_low_high, fill = study)) +
     geom_boxplot(alpha = 0.5, outlier.shape = NA) +
-    geom_jitter(colour = "grey30", width = 0.15, size = 1.5, alpha = 0.8) +
+    geom_jitter(colour = "grey30", position = position_jitter(width = 0.15, seed = 1),
+               size = 1.5, alpha = 0.8) +
     scale_fill_manual(values = c("SALT3" = "#1F77B4FF", "BEAM" = "#FF7F0EFF"),
                       guide = "none") +
     labs(x = "", y = "Bray-Curtis distance (low vs high salt)",
@@ -251,7 +256,7 @@ p_dist <- ggplot(dist_df, aes(x = study, y = bc_low_high, fill = study)) +
     theme_Publication()
 
 ggsave("results/microbiome/combined/braydist_low_vs_high.pdf", p_dist,
-       width = 4, height = 5, device = cairo_pdf)
+       width = 5, height = 6, device = cairo_pdf)
 cat("Saved: braydist_low_vs_high.pdf\n")
 
 wt <- wilcox.test(bc_low_high ~ study, data = dist_df)
@@ -295,28 +300,14 @@ df_wide <- as.data.frame(mat) %>%
     rownames_to_column("sample_id") %>%
     left_join(meta, by = "sample_id")
 
-# ── CLR-transform ──────────────────────────────────────────────────────────────
-# Centered log-ratio, computed over the full composition (all species, incl.
-# unclassified GGB bins) so the per-sample geometric mean reflects the true
-# simplex, not just the subset of species later tested.
-mat_allsp_full <- mp_raw %>%
-    filter(grepl("\\|s__[^|]+$", clade_name)) %>%
-    mutate(Tax = sub(".*\\|", "", clade_name)) %>%
-    select(-clade_name) %>%
-    column_to_rownames("Tax") %>%
-    t() %>%
-    as.data.frame()
+# ── Log10-transform ──────────────────────────────────────────────────────────────
+# log10(relative abundance + pseudocount), per species independently.
+log_pseudo <- 0.01
 
-clr_pseudo <- 0.01
-all_species_cols <- colnames(mat_allsp_full)
+log_mat <- log10(as.matrix(mat[meta$sample_id, ]) + log_pseudo)
+mat_log <- as_tibble(log_mat, rownames = "sample_id")
 
-clr_log_mat <- log2(as.matrix(mat_allsp_full[meta$sample_id, all_species_cols]) + clr_pseudo)
-clr_mat     <- clr_log_mat - rowMeans(clr_log_mat)
-colnames(clr_mat) <- all_species_cols
-
-mat_clr <- as_tibble(clr_mat, rownames = "sample_id")
-
-df_clr <- meta %>% left_join(mat_clr, by = "sample_id")
+df_log <- meta %>% left_join(mat_log, by = "sample_id")
 
 # ── Prevalence filter — pooled across both studies ─────────────────────────────
 # Reduces the species tested to those with adequate signal in the pooled
@@ -372,7 +363,7 @@ fit_pooled_lmm <- function(df, sp) {
 }
 
 cat("\nRunning pooled per-protocol LMMs...\n")
-res_all <- bind_rows(lapply(species_keep, function(sp) fit_pooled_lmm(df_clr, sp)))
+res_all <- bind_rows(lapply(species_keep, function(sp) fit_pooled_lmm(df_log, sp)))
 if (nrow(res_all) > 0) {
     res_all <- res_all %>%
         mutate(qval = p.adjust(pval, method = "fdr"),
@@ -413,7 +404,7 @@ make_plot_combined <- function(sp, taxname, df, pval, qval) {
             title    = taxname,
             subtitle = sprintf("Per-protocol (pooled): p = %s | q = %s", fmt_p(pval), fmt_p(qval)),
             x        = "",
-            y        = "CLR abundance"
+            y        = "log10 abundance"
         ) +
         theme_Publication()
 }
@@ -423,9 +414,10 @@ arrange_and_save <- function(plist, filename) {
     nc <- min(3, n)
     nr <- ceiling(n / nc)
     pl <- ggarrange(plotlist = plist, labels = LETTERS[seq_len(n)],
-                    nrow = nr, ncol = nc)
+                    nrow = nr, ncol = nc,
+                    common.legend = TRUE, legend = "bottom")
     ggsave(pl, filename = filename,
-           width = nc * 4, height = nr * 3.5, limitsize = FALSE,
+           width = nc * 4, height = nr * 4, limitsize = FALSE,
            device = cairo_pdf)
     invisible(pl)
 }
@@ -444,7 +436,7 @@ hi_up   <- res_all %>% filter(pval < 0.05, estimate > 0) %>% arrange(pval)
 hi_down <- res_all %>% filter(pval < 0.05, estimate < 0) %>% arrange(pval)
 cat(sprintf("\nHigh vs low (per-protocol) — increased: %d, decreased: %d\n",
             nrow(hi_up), nrow(hi_down)))
-plot_group(hi_up,   df_clr, "results/microbiome/combined/lmm_plots_high_increased.pdf")
-plot_group(hi_down, df_clr, "results/microbiome/combined/lmm_plots_high_decreased.pdf")
+plot_group(hi_up,   df_log, "results/microbiome/combined/lmm_plots_high_increased.pdf")
+plot_group(hi_down, df_log, "results/microbiome/combined/lmm_plots_high_decreased.pdf")
 
 message("\nDone. All outputs written to results/microbiome/combined/")

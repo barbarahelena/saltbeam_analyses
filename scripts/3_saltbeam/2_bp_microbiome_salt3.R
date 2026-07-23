@@ -6,7 +6,7 @@
 #
 # Design: one row per participant (wide format)
 #   outcome  = delta_BP  = BP_high − BP_low
-#   predictor = log2(species at low-salt baseline + 0.01)
+#   predictor = log10(species at low-salt baseline + 0.01)
 #   model     = lm(delta_BP ~ x + Age + sex + study)
 #
 # SALT-3 Healthy: low = LSD, high = HSD
@@ -19,24 +19,21 @@
 # with paired 24h urine data show a positive delta.
 #
 # BP outcomes: office SBP, DBP, MAP; 24h ABPM SBP, DBP; PWV (SALT-3 only)
-# Baseline abundance is CLR-transformed (per study, over its full composition,
-# incl. unclassified GGB bins); FDR is applied once per outcome across all
-# species tested (no splitting by effect direction)
+# Baseline abundance is log10-transformed; FDR is applied once per outcome
+# across all species tested (no splitting by effect direction)
 
 library(tidyverse)
 library(ggthemes)
 library(ggpubr)
 library(ggsci)
 
-clr_pseudo <- 0.01
+log_pseudo <- 0.01
 
-# Centered log-ratio over the full composition (all species incl. unclassified
-# GGB bins) so the per-sample geometric mean reflects the true simplex.
-clr_transform_wide <- function(wide_df, id_col) {
+# log10(relative abundance + pseudocount), per species independently.
+log_transform_wide <- function(wide_df, id_col) {
     species_cols <- setdiff(names(wide_df), id_col)
-    log_mat <- log2(as.matrix(wide_df[, species_cols]) + clr_pseudo)
-    clr_mat <- log_mat - rowMeans(log_mat)
-    bind_cols(wide_df[id_col], as_tibble(clr_mat))
+    log_mat <- log10(as.matrix(wide_df[, species_cols]) + log_pseudo)
+    bind_cols(wide_df[id_col], as_tibble(log_mat))
 }
 
 # ── Theme ──────────────────────────────────────────────────────────────────────
@@ -121,7 +118,7 @@ mp_salt_raw_abund <- mp_salt_raw %>%
                str_replace("^S", "SALT3_")) %>%
     select(-sample_id)
 
-mp_salt <- clr_transform_wide(mp_salt_raw_abund, "participant_id")
+mp_salt <- log_transform_wide(mp_salt_raw_abund, "participant_id")
 
 salt_wide <- bp_salt_wide %>%
     inner_join(demo_salt, by = "participant_id") %>%
@@ -184,7 +181,7 @@ mp_beam_raw_abund <- mp_beam_raw %>%
     mutate(participant_id = str_remove(sample_id, "_V2$")) %>%
     select(-sample_id)
 
-mp_beam <- clr_transform_wide(mp_beam_raw_abund, "participant_id")
+mp_beam <- log_transform_wide(mp_beam_raw_abund, "participant_id")
 
 beam_wide <- bp_beam_wide %>%
     inner_join(demo_beam, by = "participant_id") %>%
@@ -242,16 +239,16 @@ species_common <- species_common[!grepl("^s__GGB", species_common)]
 cat(sprintf("Species — SALT-3: %d | BEAM: %d | common: %d\n",
             length(species_salt), length(species_beam), length(species_common)))
 
-df_clr <- bind_rows(
+df_log <- bind_rows(
     salt_wide %>% select(all_of(c(meta_cols, delta_cols, species_common))),
     beam_wide %>% select(all_of(c(meta_cols, delta_cols, species_common)))
 ) %>%
     mutate(study = factor(study, levels = c("SALT-3", "BEAM")))
 
-cat(sprintf("Combined — %d participants total\n", nrow(df_clr)))
+cat(sprintf("Combined — %d participants total\n", nrow(df_log)))
 
 # ── Prevalence filter ──────────────────────────────────────────────────────────
-# Uses raw baseline abundance (not the CLR values) so the filter stays
+# Uses raw baseline abundance (not the log10 values) so the filter stays
 # independent of the transform used for testing.
 df_raw <- bind_rows(
     mp_salt_raw_abund %>% select(participant_id, all_of(species_common)) %>%
@@ -294,13 +291,13 @@ for (bp_var in names(bp_outcomes)) {
     lm_list <- list()
 
     for (sp in species_keep) {
-        df_clr$y <- df_clr[[bp_var]]
-        df_clr$x <- df_clr[[sp]]
+        df_log$y <- df_log[[bp_var]]
+        df_log$x <- df_log[[sp]]
 
-        if (sum(!is.na(df_clr$y)) < 10) next
+        if (sum(!is.na(df_log$y)) < 10) next
 
         fit <- tryCatch(
-            lm(y ~ x + Age + sex + study, data = df_clr),
+            lm(y ~ x + Age + sex + study, data = df_log),
             error = function(e) NULL
         )
         if (is.null(fit)) next
@@ -348,7 +345,7 @@ cat(sprintf("\nSaved lm_all_outcomes.csv — %d rows total\n", nrow(res_combined
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 5 — PLOTS
 # ══════════════════════════════════════════════════════════════════════════════
-# x = log2(baseline species), y = delta BP. Points coloured by study.
+# x = log10(baseline species), y = delta BP. Points coloured by study.
 
 study_shapes <- c("SALT-3" = 16, "BEAM" = 17)
 
@@ -366,7 +363,7 @@ make_scatter <- function(df, sp, taxname, bp_var, bp_label, pval, qval) {
         labs(
             title    = taxname,
             subtitle = sprintf("%s | p = %s, q = %s", bp_label, fmt_p(pval), fmt_p(qval)),
-            x        = "CLR abundance (baseline)",
+            x        = "log10 abundance (baseline)",
             y        = bp_label
         ) +
         theme_Publication()
@@ -377,9 +374,10 @@ arrange_and_save <- function(plist, filename) {
     nc <- min(3, n)
     nr <- ceiling(n / nc)
     pl <- ggarrange(plotlist = plist, labels = LETTERS[seq_len(n)],
-                    nrow = nr, ncol = nc)
+                    nrow = nr, ncol = nc,
+                    common.legend = TRUE, legend = "bottom")
     ggsave(pl, filename = filename,
-           width = nc * 4.5, height = nr * 3.5, limitsize = FALSE,
+           width = nc * 4.5, height = nr * 4, limitsize = FALSE,
            device = cairo_pdf)
     invisible(pl)
 }
@@ -396,7 +394,7 @@ for (bp_var in names(all_results)) {
 
     if (nrow(sig_pos) > 0) {
         plist <- lapply(seq_len(nrow(sig_pos)), function(i)
-            make_scatter(df_clr, sig_pos$species[i], sig_pos$Tax[i],
+            make_scatter(df_log, sig_pos$species[i], sig_pos$Tax[i],
                          bp_var, bp_label, sig_pos$pval[i], sig_pos$qval[i]))
         arrange_and_save(
             plist,
@@ -406,7 +404,7 @@ for (bp_var in names(all_results)) {
 
     if (nrow(sig_neg) > 0) {
         plist <- lapply(seq_len(nrow(sig_neg)), function(i)
-            make_scatter(df_clr, sig_neg$species[i], sig_neg$Tax[i],
+            make_scatter(df_log, sig_neg$species[i], sig_neg$Tax[i],
                          bp_var, bp_label, sig_neg$pval[i], sig_neg$qval[i]))
         arrange_and_save(
             plist,
