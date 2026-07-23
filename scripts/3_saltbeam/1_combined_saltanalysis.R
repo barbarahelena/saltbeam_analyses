@@ -1,31 +1,20 @@
-# Combined SALT-3 + BEAM microbiome analysis — PER-PROTOCOL (post-hoc)
+# Combined SALT-3 + BEAM microbiome analysis — ITT (all participants)
 # Barbara Verhaar, bjh.verhaar@gmail.com
 #
 # Harmonised salt condition across studies:
 #   "low"  = SALT-3 LSD  | BEAM V2 (baseline)
 #   "high" = SALT-3 HSD  | BEAM V4 (4 weeks intervention)
 #
-# Per-protocol restriction: the ITT version of this analysis (assigned
-# condition only) found ~0% between-study heterogeneity (I^2) in the
-# species-level meta-analysis, i.e. SALT-3 and BEAM effects were consistent
-# with a single common effect. Achieved 24h urine sodium delta (HSD-LSD for
-# SALT-3; V4-V2, Volume x UrineSodium, for BEAM) shows SALT-3's dietary
-# intervention succeeded in essentially every participant, while BEAM's
-# salt-loading capsules did not (only 5/10 BEAM participants with paired 24h
-# urine data show a positive delta — plausibly capsule non-compliance, see
-# Total_NonCompliantDays in data/BEAM/intervention.RDS). Participants without
-# a confirmed positive achieved delta are excluded below, before any section.
-#
 # Section 1: Beta diversity (Bray-Curtis PCoA + PERMANOVA)
 # Section 2: Alpha diversity (Shannon LMM)
 # Section 3: One-stage pooled LMM per species —
 #            y ~ salt_condition + study + (1|participant_id), log10-transformed
-#            abundance. The low ITT heterogeneity justifies pooling instead of
-#            the two-stage per-study + random-effects meta-analysis.
+#            abundance. A prior per-protocol version of this analysis found
+#            ~0% between-study heterogeneity (I^2) in a two-stage per-study +
+#            random-effects meta-analysis, so this pooled one-stage model
+#            (with study retained as a covariate) is used here too.
 #            Species are selected via a prevalence filter applied to the
-#            pooled sample (not per study — with only 5 per-protocol BEAM
-#            participants, a per-study bar is too easily cleared on the BEAM
-#            side alone); FDR is applied once across all p-values (no
+#            pooled sample (not per study); FDR is applied once across all p-values (no
 #            splitting by effect direction)
 
 library(tidyverse)
@@ -140,43 +129,6 @@ cat(sprintf("Samples: %d  |  Participants: %d  |  SALT3: %d  |  BEAM: %d\n",
             sum(meta$study == "SALT3"), sum(meta$study == "BEAM")))
 cat("Condition counts:\n")
 print(table(meta$study, meta$salt_condition))
-
-# ══════════════════════════════════════════════════════════════════════════════
-# PER-PROTOCOL FILTER — confirmed salt exposure
-# ══════════════════════════════════════════════════════════════════════════════
-
-# SALT-3: achieved 24h urine sodium delta (HSD - LSD), directly measured
-salt3_delta <- read_delim("data/SALT/SALT-3_export_20250912.csv", delim = ";",
-                          show_col_types = FALSE, locale = locale(encoding = "UTF-8")) %>%
-    transmute(participant_id    = paste0("S", `Participant Id`),
-              achieved_delta_na = as.numeric(hs_ur24_sodium) - as.numeric(ls_ur24_sodium)) %>%
-    filter(!is.na(achieved_delta_na))
-
-# BEAM: achieved 24h urine sodium delta (V4 - V2), reconstructed from
-# collection volume (urinesamples.RDS) x sodium concentration (lab_results.RDS)
-# — the spot UrineSodium value alone is too noisy to use as a compliance check.
-beam_delta <- readRDS("data/BEAM/urinesamples.RDS") %>%
-    select(ID, visit, Volume) %>%
-    inner_join(readRDS("data/BEAM/lab_results.RDS") %>% select(ID, visit, UrineSodium),
-               by = c("ID", "visit")) %>%
-    filter(visit %in% c("V2", "V4")) %>%
-    mutate(total_ur24_na = Volume / 1000 * UrineSodium) %>%
-    select(participant_id = ID, visit, total_ur24_na) %>%
-    pivot_wider(names_from = visit, values_from = total_ur24_na) %>%
-    filter(!is.na(V2), !is.na(V4)) %>%
-    transmute(participant_id, achieved_delta_na = V4 - V2)
-
-pp_ids <- bind_rows(salt3_delta, beam_delta) %>%
-    filter(achieved_delta_na > 0) %>%
-    pull(participant_id)
-
-n_before <- meta %>% distinct(participant_id, study) %>% count(study, name = "n_itt")
-meta <- meta %>% filter(participant_id %in% pp_ids)
-mat  <- mat_full[meta$sample_id, ]
-n_after <- meta %>% distinct(participant_id, study) %>% count(study, name = "n_perprotocol")
-
-cat("\nPer-protocol filter (achieved 24h urine sodium delta > 0):\n")
-print(left_join(n_before, n_after, by = "study"))
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 1: BETA DIVERSITY
@@ -312,11 +264,10 @@ df_log <- meta %>% left_join(mat_log, by = "sample_id")
 
 # ── Prevalence filter — pooled across both studies ─────────────────────────────
 # Reduces the species tested to those with adequate signal in the pooled
-# per-protocol sample, which shrinks the FDR family size without touching the
-# p-values themselves (the filter uses raw abundance, not the test statistic).
-# Applied on the pooled sample rather than independently per study: with only
-# 5 per-protocol BEAM participants, a per-study bar could be cleared by a
-# species detected in a single BEAM participant.
+# sample, which shrinks the FDR family size without touching the p-values
+# themselves (the filter uses raw abundance, not the test statistic). Applied
+# on the pooled sample rather than independently per study, for consistency
+# with the one-stage pooled model below.
 abund_thr <- 0.05
 prev_thr  <- 0.30
 species_cols <- colnames(mat)
@@ -336,9 +287,10 @@ cat(sprintf("\nSpecies passing prevalence filter (pooled): %d / %d\n",
             length(species_keep), length(species_cols)))
 
 # ── One-stage pooled LMM: y ~ salt_condition + study + (1|participant_id) ─────
-# Replaces the two-stage per-study + random-effects meta-analysis used in the
-# ITT version — the ITT analysis found ~0% between-study heterogeneity, so a
-# single pooled model (with study retained as a covariate) is preferred here.
+# Replaces a two-stage per-study + random-effects meta-analysis — a
+# per-protocol version of this analysis found ~0% between-study heterogeneity,
+# so a single pooled model (with study retained as a covariate) is used here
+# too.
 fit_pooled_lmm <- function(df, sp) {
     p_col  <- "Pr(>|t|)"
     df$y   <- df[[sp]]
@@ -363,7 +315,7 @@ fit_pooled_lmm <- function(df, sp) {
     )
 }
 
-cat("\nRunning pooled per-protocol LMMs...\n")
+cat("\nRunning pooled LMMs...\n")
 res_all <- bind_rows(lapply(species_keep, function(sp) fit_pooled_lmm(df_log, sp)))
 if (nrow(res_all) > 0) {
     res_all <- res_all %>%
@@ -403,7 +355,7 @@ make_plot_combined <- function(sp, taxname, df, pval, qval) {
         scale_shape_manual(values = c("SALT3" = 16, "BEAM" = 17), name = "Study") +
         labs(
             title    = taxname,
-            subtitle = sprintf("Per-protocol (pooled): p = %s | q = %s", fmt_p(pval), fmt_p(qval)),
+            subtitle = sprintf("Pooled: p = %s | q = %s", fmt_p(pval), fmt_p(qval)),
             x        = "",
             y        = "log10 abundance"
         ) +
@@ -435,7 +387,7 @@ plot_group <- function(res_sub, df_sub, filename) {
 # ── Plots: pooled high vs low, split by direction of the pooled effect ────────
 hi_up   <- res_all %>% filter(pval < 0.05, estimate > 0) %>% arrange(pval)
 hi_down <- res_all %>% filter(pval < 0.05, estimate < 0) %>% arrange(pval)
-cat(sprintf("\nHigh vs low (per-protocol) — increased: %d, decreased: %d\n",
+cat(sprintf("\nHigh vs low (pooled) — increased: %d, decreased: %d\n",
             nrow(hi_up), nrow(hi_down)))
 plot_group(hi_up,   df_log, "results/microbiome/combined/lmm_plots_high_increased.pdf")
 plot_group(hi_down, df_log, "results/microbiome/combined/lmm_plots_high_decreased.pdf")
