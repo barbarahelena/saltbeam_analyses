@@ -6,6 +6,28 @@ platforms = ["osx-arm64"]
 version = "0.1.0"
 
 [tasks]
+prep-clean-salt3 = { cmd = "Rscript scripts/0_data_preparation/0_datacleaning_salt3.R", description = "Clean and process raw SALT-3 study data" }
+prep-merge-data = { cmd = "Rscript scripts/0_data_preparation/0_merge_data.R", description = "Merge MetaPhlAn/HUMAnN tables for BEAM and SALT-3" }
+prep-ena-beam = { cmd = "Rscript scripts/0_data_preparation/1_ENA_submission_BEAM.R", description = "[HPC only, hardcoded cluster paths] Prepare ENA submission sheets — BEAM" }
+prep-ena-salt = { cmd = "Rscript scripts/0_data_preparation/1_ENA_submission_SALT.R", description = "[HPC only, hardcoded cluster paths] Prepare ENA submission sheets — SALT-3" }
+beam-tableone = { cmd = "Rscript scripts/1_beamstudy/1_tableone_beam.R", description = "Baseline characteristics table — BEAM" }
+beam-lmm = { cmd = "Rscript scripts/1_beamstudy/4_lmm_microbes_beam.R", depends-on = ["prep-merge-data"], description = "LMM differential abundance (CLR) — BEAM placebo group" }
+beam-composition = { cmd = "Rscript scripts/1_beamstudy/5_mb_composition_beam.R", depends-on = ["prep-merge-data"], description = "Compositional stacked-bar plots — BEAM" }
+beam-ordination = { cmd = "Rscript scripts/1_beamstudy/6_ordination_beam.R", depends-on = ["prep-merge-data"], description = "Beta-diversity ordination — BEAM" }
+beam-pathway = { cmd = "Rscript scripts/1_beamstudy/7_pathwayanalysis_beam.R", depends-on = ["prep-merge-data"], description = "HUMAnN pathway analysis — BEAM" }
+salt3-tableone = { cmd = "Rscript scripts/2_salt3study/1_tableone.R", depends-on = ["prep-clean-salt3"], description = "Baseline characteristics table — SALT-3" }
+salt3-bp = { cmd = "Rscript scripts/2_salt3study/2_bloodpressure.R", depends-on = ["prep-clean-salt3", "prep-merge-data"], description = "Blood pressure analysis — SALT-3" }
+salt3-urine-ecv = { cmd = "Rscript scripts/2_salt3study/3_urine_ecv.R", depends-on = ["prep-clean-salt3"], description = "Urine sodium / ECV analysis — SALT-3" }
+salt3-lmm = { cmd = "Rscript scripts/2_salt3study/4_lmm_microbes.R", depends-on = ["prep-clean-salt3", "prep-merge-data"], description = "LMM differential abundance (CLR) — SALT-3" }
+salt3-composition = { cmd = "Rscript scripts/2_salt3study/5_mb_composition.R", depends-on = ["prep-clean-salt3", "prep-merge-data"], description = "Compositional stacked-bar plots — SALT-3" }
+salt3-ordination = { cmd = "Rscript scripts/2_salt3study/6_ordination_analysis.R", depends-on = ["prep-clean-salt3", "prep-merge-data"], description = "Beta-diversity ordination — SALT-3" }
+salt3-pathway = { cmd = "Rscript scripts/2_salt3study/7_pathwayanalysis.R", depends-on = ["prep-clean-salt3", "prep-merge-data"], description = "HUMAnN pathway analysis — SALT-3" }
+combined-saltbeam = { cmd = "Rscript scripts/3_saltbeam/1_combined_saltanalysis.R", depends-on = ["prep-merge-data"], description = "Combined BEAM + SALT-3 microbiome analysis" }
+combined-bp-microbiome = { cmd = "Rscript scripts/3_saltbeam/2_bp_microbiome_salt3.R", depends-on = ["prep-merge-data", "prep-clean-salt3"], description = "Blood pressure vs microbiome, combined cohorts" }
+beam-all = { cmd = "echo 'BEAM pipeline complete'", depends-on = ["beam-tableone", "beam-lmm", "beam-composition", "beam-ordination", "beam-pathway"], description = "Run full BEAM study analysis pipeline" }
+salt3-all = { cmd = "echo 'SALT-3 pipeline complete'", depends-on = ["salt3-tableone", "salt3-bp", "salt3-urine-ecv", "salt3-lmm", "salt3-composition", "salt3-ordination", "salt3-pathway"], description = "Run full SALT-3 study analysis pipeline" }
+combined-all = { cmd = "echo 'Combined BEAM+SALT-3 analysis complete'", depends-on = ["combined-saltbeam", "combined-bp-microbiome"], description = "Run combined BEAM + SALT-3 analyses" }
+all = { cmd = "echo 'Full saltbeam_analyses pipeline complete'", depends-on = ["beam-all", "salt3-all", "combined-all"], description = "Run the entire analysis pipeline end to end" }
 
 [dependencies]
 r-readxl = ">=1.4.5,<2"
@@ -13,3 +35,11 @@ r-base = ">=4.5.3,<4.6"
 r-tidyverse = ">=2.0.0,<3"
 r-ggsci = ">=5.0.0,<6"
 r-cairo = ">=1.7_0,<2"
+r-ape = ">=5.8_1,<6"
+r-ggpubr = ">=1.0.0,<2"
+r-ggthemes = ">=5.2.0,<6"
+r-lme4 = ">=2.0_6,<3"
+r-lmertest = ">=3.2_1,<4"
+r-rstatix = ">=1.0.0,<2"
+r-tableone = ">=0.13.2,<0.14"
+r-vegan = ">=2.7_5,<3"
