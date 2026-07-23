@@ -1,20 +1,30 @@
-# Combined SALT-3 + BEAM microbiome analysis
+# Combined SALT-3 + BEAM microbiome analysis — PER-PROTOCOL (post-hoc)
 # Barbara Verhaar, bjh.verhaar@gmail.com
 #
 # Harmonised salt condition across studies:
 #   "low"  = SALT-3 LSD  | BEAM V2 (baseline)
 #   "high" = SALT-3 HSD  | BEAM V4 (4 weeks intervention)
 #
+# Per-protocol restriction: the ITT version of this analysis (assigned
+# condition only) found ~0% between-study heterogeneity (I^2) in the
+# species-level meta-analysis, i.e. SALT-3 and BEAM effects were consistent
+# with a single common effect. Achieved 24h urine sodium delta (HSD-LSD for
+# SALT-3; V4-V2, Volume x UrineSodium, for BEAM) shows SALT-3's dietary
+# intervention succeeded in essentially every participant, while BEAM's
+# salt-loading capsules did not (only 5/10 BEAM participants with paired 24h
+# urine data show a positive delta — plausibly capsule non-compliance, see
+# Total_NonCompliantDays in data/BEAM/intervention.RDS). Participants without
+# a confirmed positive achieved delta are excluded below, before any section.
+#
 # Section 1: Beta diversity (Bray-Curtis PCoA + PERMANOVA)
 # Section 2: Alpha diversity (Shannon LMM)
-# Section 3: Two-stage meta-analysis per species —
-#            (1) y ~ salt_condition + (1|participant_id) fit separately in
-#                SALT-3 and BEAM (CLR-transformed abundance)
-#            (2) per-study estimate/SE pooled via random-effects
-#                (DerSimonian-Laird) meta-analysis
+# Section 3: One-stage pooled LMM per species —
+#            y ~ salt_condition + study + (1|participant_id), CLR-transformed
+#            abundance. The low ITT heterogeneity justifies pooling instead of
+#            the two-stage per-study + random-effects meta-analysis.
 #            Species must clear the prevalence filter independently in BOTH
-#            studies to be tested at all; FDR is applied once across the
-#            pooled p-values (no splitting by effect direction)
+#            studies to be tested at all; FDR is applied once across all
+#            p-values (no splitting by effect direction)
 
 library(tidyverse)
 library(ggthemes)
@@ -24,7 +34,6 @@ library(vegan)
 library(ape)
 library(lme4)
 library(lmerTest)
-library(metafor)
 
 # ── Theme ──────────────────────────────────────────────────────────────────────
 theme_Publication <- function(base_size = 14, base_family = "sans") {
@@ -129,6 +138,43 @@ cat(sprintf("Samples: %d  |  Participants: %d  |  SALT3: %d  |  BEAM: %d\n",
             sum(meta$study == "SALT3"), sum(meta$study == "BEAM")))
 cat("Condition counts:\n")
 print(table(meta$study, meta$salt_condition))
+
+# ══════════════════════════════════════════════════════════════════════════════
+# PER-PROTOCOL FILTER — confirmed salt exposure
+# ══════════════════════════════════════════════════════════════════════════════
+
+# SALT-3: achieved 24h urine sodium delta (HSD - LSD), directly measured
+salt3_delta <- read_delim("data/SALT/SALT-3_export_20250912.csv", delim = ";",
+                          show_col_types = FALSE, locale = locale(encoding = "UTF-8")) %>%
+    transmute(participant_id    = paste0("S", `Participant Id`),
+              achieved_delta_na = as.numeric(hs_ur24_sodium) - as.numeric(ls_ur24_sodium)) %>%
+    filter(!is.na(achieved_delta_na))
+
+# BEAM: achieved 24h urine sodium delta (V4 - V2), reconstructed from
+# collection volume (urinesamples.RDS) x sodium concentration (lab_results.RDS)
+# — the spot UrineSodium value alone is too noisy to use as a compliance check.
+beam_delta <- readRDS("data/BEAM/urinesamples.RDS") %>%
+    select(ID, visit, Volume) %>%
+    inner_join(readRDS("data/BEAM/lab_results.RDS") %>% select(ID, visit, UrineSodium),
+               by = c("ID", "visit")) %>%
+    filter(visit %in% c("V2", "V4")) %>%
+    mutate(total_ur24_na = Volume / 1000 * UrineSodium) %>%
+    select(participant_id = ID, visit, total_ur24_na) %>%
+    pivot_wider(names_from = visit, values_from = total_ur24_na) %>%
+    filter(!is.na(V2), !is.na(V4)) %>%
+    transmute(participant_id, achieved_delta_na = V4 - V2)
+
+pp_ids <- bind_rows(salt3_delta, beam_delta) %>%
+    filter(achieved_delta_na > 0) %>%
+    pull(participant_id)
+
+n_before <- meta %>% distinct(participant_id, study) %>% count(study, name = "n_itt")
+meta <- meta %>% filter(participant_id %in% pp_ids)
+mat  <- mat_full[meta$sample_id, ]
+n_after <- meta %>% distinct(participant_id, study) %>% count(study, name = "n_perprotocol")
+
+cat("\nPer-protocol filter (achieved 24h urine sodium delta > 0):\n")
+print(left_join(n_before, n_after, by = "study"))
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 1: BETA DIVERSITY
@@ -295,60 +341,36 @@ species_keep <- species_cols[pass_salt3 & pass_beam]
 cat(sprintf("\nSpecies passing prevalence filter — SALT3: %d | BEAM: %d | both: %d / %d\n",
             sum(pass_salt3), sum(pass_beam), length(species_keep), length(species_cols)))
 
-# ── Per-study LMM: y ~ salt_condition + (1|participant_id) ────────────────────
-fit_study_lmm <- function(df_study, sp) {
-    p_col      <- "Pr(>|t|)"
-    df_study$y <- df_study[[sp]]
+# ── One-stage pooled LMM: y ~ salt_condition + study + (1|participant_id) ─────
+# Replaces the two-stage per-study + random-effects meta-analysis used in the
+# ITT version — the ITT analysis found ~0% between-study heterogeneity, so a
+# single pooled model (with study retained as a covariate) is preferred here.
+fit_pooled_lmm <- function(df, sp) {
+    p_col  <- "Pr(>|t|)"
+    df$y   <- df[[sp]]
     fit <- tryCatch(
-        suppressWarnings(lmer(y ~ salt_condition + (1 | participant_id),
-                              data = df_study, REML = FALSE)),
+        suppressWarnings(lmer(y ~ salt_condition + study + (1 | participant_id),
+                              data = df, REML = FALSE)),
         error = function(e) NULL
     )
-    if (is.null(fit)) return(c(estimate = NA_real_, se = NA_real_, pval = NA_real_))
+    if (is.null(fit)) return(NULL)
     coef_tab <- summary(fit)$coefficients
-    if (!p_col %in% colnames(coef_tab)) return(c(estimate = NA_real_, se = NA_real_, pval = NA_real_))
+    if (!p_col %in% colnames(coef_tab)) return(NULL)
     r <- grep("^salt_conditionhigh$", rownames(coef_tab))
-    if (length(r) == 0) return(c(estimate = NA_real_, se = NA_real_, pval = NA_real_))
-    c(estimate = coef_tab[r, "Estimate"], se = coef_tab[r, "Std. Error"], pval = coef_tab[r, p_col])
+    if (length(r) == 0) return(NULL)
+    tibble(
+        species  = sp,
+        Tax      = gsub("_", " ", sub("s__", "", sp)),
+        estimate = round(coef_tab[r, "Estimate"], 4),
+        se       = round(coef_tab[r, "Std. Error"], 4),
+        ci_low   = round(coef_tab[r, "Estimate"] - 1.96 * coef_tab[r, "Std. Error"], 4),
+        ci_high  = round(coef_tab[r, "Estimate"] + 1.96 * coef_tab[r, "Std. Error"], 4),
+        pval     = round(coef_tab[r, p_col], 5)
+    )
 }
 
-df_salt3 <- df_clr %>% filter(study == "SALT3")
-df_beam  <- df_clr %>% filter(study == "BEAM")
-
-cat("\nRunning per-study LMMs + random-effects meta-analysis...\n")
-meta_results <- lapply(species_keep, function(sp) {
-    r_salt3 <- fit_study_lmm(df_salt3, sp)
-    r_beam  <- fit_study_lmm(df_beam,  sp)
-    if (anyNA(r_salt3[c("estimate", "se")]) || anyNA(r_beam[c("estimate", "se")])) return(NULL)
-
-    rma_fit <- tryCatch(
-        rma(yi = c(r_salt3["estimate"], r_beam["estimate"]),
-            sei = c(r_salt3["se"], r_beam["se"]),
-            method = "DL"),
-        error = function(e) NULL
-    )
-    if (is.null(rma_fit)) return(NULL)
-
-    tibble(
-        species    = sp,
-        Tax        = gsub("_", " ", sub("s__", "", sp)),
-        est_salt3  = round(unname(r_salt3["estimate"]), 4),
-        se_salt3   = round(unname(r_salt3["se"]), 4),
-        pval_salt3 = round(unname(r_salt3["pval"]), 5),
-        est_beam   = round(unname(r_beam["estimate"]), 4),
-        se_beam    = round(unname(r_beam["se"]), 4),
-        pval_beam  = round(unname(r_beam["pval"]), 5),
-        estimate   = round(as.numeric(rma_fit$b), 4),
-        se         = round(rma_fit$se, 4),
-        ci_low     = round(rma_fit$ci.lb, 4),
-        ci_high    = round(rma_fit$ci.ub, 4),
-        pval       = round(rma_fit$pval, 5),
-        i2         = round(rma_fit$I2, 1),
-        het_pval   = round(rma_fit$QEp, 4)
-    )
-})
-
-res_all <- bind_rows(meta_results)
+cat("\nRunning pooled per-protocol LMMs...\n")
+res_all <- bind_rows(lapply(species_keep, function(sp) fit_pooled_lmm(df_clr, sp)))
 if (nrow(res_all) > 0) {
     res_all <- res_all %>%
         mutate(qval = p.adjust(pval, method = "fdr"),
@@ -357,7 +379,7 @@ if (nrow(res_all) > 0) {
         arrange(pval)
 }
 
-cat(sprintf("Meta-analysed species: %d / %d (rest failed to converge in one study)\n",
+cat(sprintf("Modelled species: %d / %d (rest failed to converge)\n",
             nrow(res_all), length(species_keep)))
 cat(sprintf("Significant (p < 0.05): %d | (q < 0.05): %d\n",
             sum(res_all$pval < 0.05, na.rm = TRUE), sum(res_all$qval < 0.05, na.rm = TRUE)))
@@ -366,7 +388,7 @@ write.csv2(res_all, "results/microbiome/combined/lmm_results_combined.csv",
            row.names = FALSE)
 
 # ── Plot helpers ───────────────────────────────────────────────────────────────
-make_plot_combined <- function(sp, taxname, df, pval, qval, i2) {
+make_plot_combined <- function(sp, taxname, df, pval, qval) {
     df$y    <- df[[sp]]
     df_plot <- df %>% filter(!is.na(y))
 
@@ -387,8 +409,7 @@ make_plot_combined <- function(sp, taxname, df, pval, qval, i2) {
         scale_fill_manual(values = cond_colors, guide = "none") +
         labs(
             title    = taxname,
-            subtitle = sprintf("Meta-analysis: p = %s | q = %s | I² = %s%%",
-                               fmt_p(pval), fmt_p(qval), formatC(i2, digits = 0, format = "f")),
+            subtitle = sprintf("Per-protocol: p = %s | q = %s", fmt_p(pval), fmt_p(qval)),
             x        = "",
             y        = "CLR abundance"
         ) +
@@ -411,15 +432,15 @@ plot_group <- function(res_sub, df_sub, filename) {
     if (nrow(res_sub) == 0) return(invisible(NULL))
     plist <- lapply(seq_len(nrow(res_sub)), function(i)
         make_plot_combined(res_sub$species[i], res_sub$Tax[i],
-                           df_sub, res_sub$pval[i], res_sub$qval[i], res_sub$i2[i]))
+                           df_sub, res_sub$pval[i], res_sub$qval[i]))
     arrange_and_save(plist, filename)
     message(sprintf("  Saved %d plots — %s", nrow(res_sub), basename(filename)))
 }
 
-# ── Plots: pooled high vs low, split by direction of the meta-analytic effect ──
+# ── Plots: pooled high vs low, split by direction of the pooled effect ────────
 hi_up   <- res_all %>% filter(pval < 0.05, estimate > 0) %>% arrange(pval)
 hi_down <- res_all %>% filter(pval < 0.05, estimate < 0) %>% arrange(pval)
-cat(sprintf("\nHigh vs low (meta-analysed) — increased: %d, decreased: %d\n",
+cat(sprintf("\nHigh vs low (per-protocol) — increased: %d, decreased: %d\n",
             nrow(hi_up), nrow(hi_down)))
 plot_group(hi_up,   df_clr, "results/microbiome/combined/lmm_plots_high_increased.pdf")
 plot_group(hi_down, df_clr, "results/microbiome/combined/lmm_plots_high_decreased.pdf")
