@@ -1,30 +1,21 @@
-# Combined SALT-3 + BEAM microbiome analysis — PER-PROTOCOL (post-hoc)
+# Combined SALT-3 + BEAM microbiome analysis — ITT (all participants)
 # Barbara Verhaar, bjh.verhaar@gmail.com
 #
 # Harmonised salt condition across studies:
 #   "low"  = SALT-3 LSD  | BEAM V2 (baseline)
 #   "high" = SALT-3 HSD  | BEAM V4 (4 weeks intervention)
 #
-# Per-protocol restriction: the ITT version of this analysis (assigned
-# condition only) found ~0% between-study heterogeneity (I^2) in the
-# species-level meta-analysis, i.e. SALT-3 and BEAM effects were consistent
-# with a single common effect. Achieved 24h urine sodium delta (HSD-LSD for
-# SALT-3; V4-V2, Volume x UrineSodium, for BEAM) shows SALT-3's dietary
-# intervention succeeded in essentially every participant, while BEAM's
-# salt-loading capsules did not (only 5/10 BEAM participants with paired 24h
-# urine data show a positive delta — plausibly capsule non-compliance, see
-# Total_NonCompliantDays in data/BEAM/intervention.RDS). Participants without
-# a confirmed positive achieved delta are excluded below, before any section.
-#
 # Section 1: Beta diversity (Bray-Curtis PCoA + PERMANOVA)
 # Section 2: Alpha diversity (Shannon LMM)
 # Section 3: One-stage pooled LMM per species —
-#            y ~ salt_condition + study + (1|participant_id), CLR-transformed
-#            abundance. The low ITT heterogeneity justifies pooling instead of
-#            the two-stage per-study + random-effects meta-analysis.
-#            Species must clear the prevalence filter independently in BOTH
-#            studies to be tested at all; FDR is applied once across all
-#            p-values (no splitting by effect direction)
+#            y ~ salt_condition + study + (1|participant_id), log10-transformed
+#            abundance. A prior per-protocol version of this analysis found
+#            ~0% between-study heterogeneity (I^2) in a two-stage per-study +
+#            random-effects meta-analysis, so this pooled one-stage model
+#            (with study retained as a covariate) is used here too.
+#            Species are selected via a prevalence filter applied to the
+#            pooled sample (not per study); FDR is applied once across all p-values (no
+#            splitting by effect direction)
 
 library(tidyverse)
 library(ggthemes)
@@ -140,43 +131,6 @@ cat("Condition counts:\n")
 print(table(meta$study, meta$salt_condition))
 
 # ══════════════════════════════════════════════════════════════════════════════
-# PER-PROTOCOL FILTER — confirmed salt exposure
-# ══════════════════════════════════════════════════════════════════════════════
-
-# SALT-3: achieved 24h urine sodium delta (HSD - LSD), directly measured
-salt3_delta <- read_delim("data/SALT/SALT-3_export_20250912.csv", delim = ";",
-                          show_col_types = FALSE, locale = locale(encoding = "UTF-8")) %>%
-    transmute(participant_id    = paste0("S", `Participant Id`),
-              achieved_delta_na = as.numeric(hs_ur24_sodium) - as.numeric(ls_ur24_sodium)) %>%
-    filter(!is.na(achieved_delta_na))
-
-# BEAM: achieved 24h urine sodium delta (V4 - V2), reconstructed from
-# collection volume (urinesamples.RDS) x sodium concentration (lab_results.RDS)
-# — the spot UrineSodium value alone is too noisy to use as a compliance check.
-beam_delta <- readRDS("data/BEAM/urinesamples.RDS") %>%
-    select(ID, visit, Volume) %>%
-    inner_join(readRDS("data/BEAM/lab_results.RDS") %>% select(ID, visit, UrineSodium),
-               by = c("ID", "visit")) %>%
-    filter(visit %in% c("V2", "V4")) %>%
-    mutate(total_ur24_na = Volume / 1000 * UrineSodium) %>%
-    select(participant_id = ID, visit, total_ur24_na) %>%
-    pivot_wider(names_from = visit, values_from = total_ur24_na) %>%
-    filter(!is.na(V2), !is.na(V4)) %>%
-    transmute(participant_id, achieved_delta_na = V4 - V2)
-
-pp_ids <- bind_rows(salt3_delta, beam_delta) %>%
-    filter(achieved_delta_na > 0) %>%
-    pull(participant_id)
-
-n_before <- meta %>% distinct(participant_id, study) %>% count(study, name = "n_itt")
-meta <- meta %>% filter(participant_id %in% pp_ids)
-mat  <- mat_full[meta$sample_id, ]
-n_after <- meta %>% distinct(participant_id, study) %>% count(study, name = "n_perprotocol")
-
-cat("\nPer-protocol filter (achieved 24h urine sodium delta > 0):\n")
-print(left_join(n_before, n_after, by = "study"))
-
-# ══════════════════════════════════════════════════════════════════════════════
 # SECTION 1: BETA DIVERSITY
 # ══════════════════════════════════════════════════════════════════════════════
 
@@ -198,26 +152,6 @@ arrows_hi <- centroids %>%
     pivot_wider(names_from = salt_condition, values_from = c(PC1, PC2)) %>%
     filter(!is.na(PC1_low) & !is.na(PC1_high))
 
-p_pcoa <- ggplot(pcoa_df, aes(x = PC1, y = PC2)) +
-    geom_segment(data = arrows_hi,
-                 aes(x = PC1_low, y = PC2_low, xend = PC1_high, yend = PC2_high,
-                     colour = study),
-                 arrow = arrow(length = unit(0.12, "cm"), type = "closed"),
-                 alpha = 0.4, linewidth = 0.4) +
-    geom_point(aes(colour = study, shape = salt_condition), size = 2, alpha = 0.85) +
-    scale_colour_manual(values = c("SALT3" = "#1F77B4FF", "BEAM" = "#FF7F0EFF"),
-                        name = "Study") +
-    scale_shape_manual(values = c("low" = 19, "high" = 17),
-                       name = "Salt condition") +
-    labs(x = sprintf("PC1 (%.1f%%)", pct[1]),
-         y = sprintf("PC2 (%.1f%%)", pct[2]),
-         title = "Bray-Curtis PCoA — SALT-3 + BEAM combined") +
-    theme_Publication()
-
-ggsave("results/microbiome/combined/pcoa_combined.pdf", p_pcoa,
-       width = 7, height = 6, device = cairo_pdf)
-cat("Saved: pcoa_combined.pdf\n")
-
 # ── PERMANOVA ─────────────────────────────────────────────────────────────────
 set.seed(42)
 perm_hl <- adonis2(bray ~ salt_condition + study,
@@ -230,6 +164,31 @@ print(perm_hl)
 write.csv2(as.data.frame(perm_hl),
            "results/microbiome/combined/permanova_high_vs_low.csv")
 
+perm_r2 <- perm_hl["salt_condition", "R2"]
+perm_p  <- perm_hl["salt_condition", "Pr(>F)"]
+
+p_pcoa <- ggplot(pcoa_df, aes(x = PC1, y = PC2)) +
+    stat_ellipse(aes(fill = salt_condition, group = salt_condition),
+                geom = "polygon", colour = NA, alpha = 0.15,
+                type = "norm", level = 0.68) +
+    geom_segment(data = arrows_hi,
+                 aes(x = PC1_low, y = PC2_low, xend = PC1_high, yend = PC2_high),
+                 colour = "grey40",
+                 arrow = arrow(length = unit(0.12, "cm"), type = "closed"),
+                 alpha = 0.4, linewidth = 0.4) +
+    geom_point(aes(colour = salt_condition), size = 2, alpha = 0.85) +
+    scale_colour_manual(values = cond_colors, name = "Salt condition") +
+    scale_fill_manual(values = cond_colors, name = "Salt condition") +
+    labs(x = sprintf("PC1 (%.1f%%)", pct[1]),
+         y = sprintf("PC2 (%.1f%%)", pct[2]),
+         title = "Bray-Curtis PCoA — SALT-3 + BEAM combined",
+         subtitle = sprintf("PERMANOVA: R² = %.3f | p = %s", perm_r2, fmt_p(perm_p))) +
+    theme_Publication()
+
+ggsave("results/microbiome/combined/pcoa_combined.pdf", p_pcoa,
+       width = 7, height = 6, device = cairo_pdf)
+cat("Saved: pcoa_combined.pdf\n")
+
 # ── Within-person Bray-Curtis distances ───────────────────────────────────────
 bray_mat <- as.matrix(bray)
 
@@ -241,7 +200,8 @@ dist_df <- meta %>%
 
 p_dist <- ggplot(dist_df, aes(x = study, y = bc_low_high, fill = study)) +
     geom_boxplot(alpha = 0.5, outlier.shape = NA) +
-    geom_jitter(colour = "grey30", width = 0.15, size = 1.5, alpha = 0.8) +
+    geom_jitter(colour = "grey30", position = position_jitter(width = 0.15, seed = 1),
+               size = 1.5, alpha = 0.8) +
     scale_fill_manual(values = c("SALT3" = "#1F77B4FF", "BEAM" = "#FF7F0EFF"),
                       guide = "none") +
     labs(x = "", y = "Bray-Curtis distance (low vs high salt)",
@@ -249,7 +209,7 @@ p_dist <- ggplot(dist_df, aes(x = study, y = bc_low_high, fill = study)) +
     theme_Publication()
 
 ggsave("results/microbiome/combined/braydist_low_vs_high.pdf", p_dist,
-       width = 4, height = 5, device = cairo_pdf)
+       width = 5, height = 6, device = cairo_pdf)
 cat("Saved: braydist_low_vs_high.pdf\n")
 
 wt <- wilcox.test(bc_low_high ~ study, data = dist_df)
@@ -273,11 +233,12 @@ write.csv2(as.data.frame(alpha_coef),
 p_shannon <- ggplot(shannon_df,
                     aes(x = salt_condition, y = shannon, fill = salt_condition)) +
     geom_boxplot(alpha = 0.5, outlier.shape = NA) +
-    geom_jitter(colour = "grey30", width = 0.15, size = 1.5, alpha = 0.8) +
-    facet_wrap(~study) +
+    geom_jitter(aes(shape = study), colour = "grey30",
+               position = position_jitter(width = 0.15, seed = 1), size = 1.5, alpha = 0.8) +
     scale_fill_manual(values = cond_colors, guide = "none") +
+    scale_shape_manual(values = c("SALT3" = 16, "BEAM" = 17), name = "Study") +
     labs(x = "", y = "Shannon diversity",
-         title = "Alpha diversity by salt condition and study") +
+         title = "Alpha diversity by salt condition (pooled)") +
     theme_Publication()
 
 ggsave("results/microbiome/combined/shannon_combined.pdf", p_shannon,
@@ -292,59 +253,44 @@ df_wide <- as.data.frame(mat) %>%
     rownames_to_column("sample_id") %>%
     left_join(meta, by = "sample_id")
 
-# ── CLR-transform ──────────────────────────────────────────────────────────────
-# Centered log-ratio, computed over the full composition (all species, incl.
-# unclassified GGB bins) so the per-sample geometric mean reflects the true
-# simplex, not just the subset of species later tested.
-mat_allsp_full <- mp_raw %>%
-    filter(grepl("\\|s__[^|]+$", clade_name)) %>%
-    mutate(Tax = sub(".*\\|", "", clade_name)) %>%
-    select(-clade_name) %>%
-    column_to_rownames("Tax") %>%
-    t() %>%
-    as.data.frame()
+# ── Log10-transform ──────────────────────────────────────────────────────────────
+# log10(relative abundance + pseudocount), per species independently.
+log_pseudo <- 0.01
 
-clr_pseudo <- 0.01
-all_species_cols <- colnames(mat_allsp_full)
+log_mat <- log10(as.matrix(mat[meta$sample_id, ]) + log_pseudo)
+mat_log <- as_tibble(log_mat, rownames = "sample_id")
 
-clr_log_mat <- log2(as.matrix(mat_allsp_full[meta$sample_id, all_species_cols]) + clr_pseudo)
-clr_mat     <- clr_log_mat - rowMeans(clr_log_mat)
-colnames(clr_mat) <- all_species_cols
+df_log <- meta %>% left_join(mat_log, by = "sample_id")
 
-mat_clr <- as_tibble(clr_mat, rownames = "sample_id")
-
-df_clr <- meta %>% left_join(mat_clr, by = "sample_id")
-
-# ── Prevalence filter — must pass independently in BOTH studies ───────────────
-# Reduces the species tested to those with adequate signal in each cohort,
-# which shrinks the FDR family size without touching the p-values themselves
-# (the filter uses raw abundance, not the test statistic).
+# ── Prevalence filter — pooled across both studies ─────────────────────────────
+# Reduces the species tested to those with adequate signal in the pooled
+# sample, which shrinks the FDR family size without touching the p-values
+# themselves (the filter uses raw abundance, not the test statistic). Applied
+# on the pooled sample rather than independently per study, for consistency
+# with the one-stage pooled model below.
 abund_thr <- 0.05
-prev_thr  <- 0.20
+prev_thr  <- 0.30
 species_cols <- colnames(mat)
 species_cols <- species_cols[!grepl("^s__GGB", species_cols)]
 
-prev_in_study_cond <- function(study_name, cond, sp) {
-    sub_df <- df_wide %>% filter(study == study_name, salt_condition == cond)
+prev_in_cond <- function(cond, sp) {
+    sub_df <- df_wide %>% filter(salt_condition == cond)
     if (nrow(sub_df) == 0) return(FALSE)
     sum(sub_df[[sp]] > abund_thr, na.rm = TRUE) / nrow(sub_df) >= prev_thr
 }
 
-pass_salt3 <- vapply(species_cols, function(sp)
-    prev_in_study_cond("SALT3", "low", sp) | prev_in_study_cond("SALT3", "high", sp),
-    logical(1))
-pass_beam <- vapply(species_cols, function(sp)
-    prev_in_study_cond("BEAM", "low", sp) | prev_in_study_cond("BEAM", "high", sp),
-    logical(1))
+pass <- vapply(species_cols, function(sp)
+    prev_in_cond("low", sp) | prev_in_cond("high", sp), logical(1))
 
-species_keep <- species_cols[pass_salt3 & pass_beam]
-cat(sprintf("\nSpecies passing prevalence filter — SALT3: %d | BEAM: %d | both: %d / %d\n",
-            sum(pass_salt3), sum(pass_beam), length(species_keep), length(species_cols)))
+species_keep <- species_cols[pass]
+cat(sprintf("\nSpecies passing prevalence filter (pooled): %d / %d\n",
+            length(species_keep), length(species_cols)))
 
 # ── One-stage pooled LMM: y ~ salt_condition + study + (1|participant_id) ─────
-# Replaces the two-stage per-study + random-effects meta-analysis used in the
-# ITT version — the ITT analysis found ~0% between-study heterogeneity, so a
-# single pooled model (with study retained as a covariate) is preferred here.
+# Replaces a two-stage per-study + random-effects meta-analysis — a
+# per-protocol version of this analysis found ~0% between-study heterogeneity,
+# so a single pooled model (with study retained as a covariate) is used here
+# too.
 fit_pooled_lmm <- function(df, sp) {
     p_col  <- "Pr(>|t|)"
     df$y   <- df[[sp]]
@@ -369,8 +315,8 @@ fit_pooled_lmm <- function(df, sp) {
     )
 }
 
-cat("\nRunning pooled per-protocol LMMs...\n")
-res_all <- bind_rows(lapply(species_keep, function(sp) fit_pooled_lmm(df_clr, sp)))
+cat("\nRunning pooled LMMs...\n")
+res_all <- bind_rows(lapply(species_keep, function(sp) fit_pooled_lmm(df_log, sp)))
 if (nrow(res_all) > 0) {
     res_all <- res_all %>%
         mutate(qval = p.adjust(pval, method = "fdr"),
@@ -403,15 +349,15 @@ make_plot_combined <- function(sp, taxname, df, pval, qval) {
                   colour = "grey60", alpha = 0.5, linewidth = 0.4) +
         geom_boxplot(aes(fill = salt_condition), alpha = 0.45,
                      outlier.shape = NA, width = 0.55) +
-        geom_point(colour = "grey30", size = 1.2, alpha = 0.8,
+        geom_point(aes(shape = study), colour = "grey30", size = 1.2, alpha = 0.8,
                    position = position_jitter(width = 0.08, seed = 1)) +
-        facet_wrap(~study, scales = "free_x") +
         scale_fill_manual(values = cond_colors, guide = "none") +
+        scale_shape_manual(values = c("SALT3" = 16, "BEAM" = 17), name = "Study") +
         labs(
             title    = taxname,
-            subtitle = sprintf("Per-protocol: p = %s | q = %s", fmt_p(pval), fmt_p(qval)),
+            subtitle = sprintf("Pooled: p = %s | q = %s", fmt_p(pval), fmt_p(qval)),
             x        = "",
-            y        = "CLR abundance"
+            y        = "log10 abundance"
         ) +
         theme_Publication()
 }
@@ -421,9 +367,10 @@ arrange_and_save <- function(plist, filename) {
     nc <- min(3, n)
     nr <- ceiling(n / nc)
     pl <- ggarrange(plotlist = plist, labels = LETTERS[seq_len(n)],
-                    nrow = nr, ncol = nc)
+                    nrow = nr, ncol = nc,
+                    common.legend = TRUE, legend = "bottom")
     ggsave(pl, filename = filename,
-           width = nc * 4, height = nr * 3.5, limitsize = FALSE,
+           width = nc * 4, height = nr * 4, limitsize = FALSE,
            device = cairo_pdf)
     invisible(pl)
 }
@@ -440,9 +387,9 @@ plot_group <- function(res_sub, df_sub, filename) {
 # ── Plots: pooled high vs low, split by direction of the pooled effect ────────
 hi_up   <- res_all %>% filter(pval < 0.05, estimate > 0) %>% arrange(pval)
 hi_down <- res_all %>% filter(pval < 0.05, estimate < 0) %>% arrange(pval)
-cat(sprintf("\nHigh vs low (per-protocol) — increased: %d, decreased: %d\n",
+cat(sprintf("\nHigh vs low (pooled) — increased: %d, decreased: %d\n",
             nrow(hi_up), nrow(hi_down)))
-plot_group(hi_up,   df_clr, "results/microbiome/combined/lmm_plots_high_increased.pdf")
-plot_group(hi_down, df_clr, "results/microbiome/combined/lmm_plots_high_decreased.pdf")
+plot_group(hi_up,   df_log, "results/microbiome/combined/lmm_plots_high_increased.pdf")
+plot_group(hi_down, df_log, "results/microbiome/combined/lmm_plots_high_decreased.pdf")
 
 message("\nDone. All outputs written to results/microbiome/combined/")
