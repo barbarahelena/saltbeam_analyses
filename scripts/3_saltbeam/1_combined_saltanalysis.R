@@ -200,30 +200,6 @@ arrows_hi <- centroids %>%
     pivot_wider(names_from = salt_condition, values_from = c(PC1, PC2)) %>%
     filter(!is.na(PC1_low) & !is.na(PC1_high))
 
-p_pcoa <- ggplot(pcoa_df, aes(x = PC1, y = PC2)) +
-    stat_ellipse(aes(group = salt_condition, linetype = salt_condition),
-                colour = "grey40", linewidth = 0.5, type = "norm", level = 0.68) +
-    geom_segment(data = arrows_hi,
-                 aes(x = PC1_low, y = PC2_low, xend = PC1_high, yend = PC2_high,
-                     colour = study),
-                 arrow = arrow(length = unit(0.12, "cm"), type = "closed"),
-                 alpha = 0.4, linewidth = 0.4) +
-    geom_point(aes(colour = study, shape = salt_condition), size = 2, alpha = 0.85) +
-    scale_colour_manual(values = c("SALT3" = "#1F77B4FF", "BEAM" = "#FF7F0EFF"),
-                        name = "Study") +
-    scale_shape_manual(values = c("low" = 19, "high" = 17),
-                       name = "Salt condition") +
-    scale_linetype_manual(values = c("low" = "dashed", "high" = "solid"),
-                          name = "Salt condition") +
-    labs(x = sprintf("PC1 (%.1f%%)", pct[1]),
-         y = sprintf("PC2 (%.1f%%)", pct[2]),
-         title = "Bray-Curtis PCoA — SALT-3 + BEAM combined") +
-    theme_Publication()
-
-ggsave("results/microbiome/combined/pcoa_combined.pdf", p_pcoa,
-       width = 7, height = 6, device = cairo_pdf)
-cat("Saved: pcoa_combined.pdf\n")
-
 # ── PERMANOVA ─────────────────────────────────────────────────────────────────
 set.seed(42)
 perm_hl <- adonis2(bray ~ salt_condition + study,
@@ -235,6 +211,31 @@ cat("\nPERMANOVA — high vs low (both studies):\n")
 print(perm_hl)
 write.csv2(as.data.frame(perm_hl),
            "results/microbiome/combined/permanova_high_vs_low.csv")
+
+perm_r2 <- perm_hl["salt_condition", "R2"]
+perm_p  <- perm_hl["salt_condition", "Pr(>F)"]
+
+p_pcoa <- ggplot(pcoa_df, aes(x = PC1, y = PC2)) +
+    stat_ellipse(aes(fill = salt_condition, group = salt_condition),
+                geom = "polygon", colour = NA, alpha = 0.15,
+                type = "norm", level = 0.68) +
+    geom_segment(data = arrows_hi,
+                 aes(x = PC1_low, y = PC2_low, xend = PC1_high, yend = PC2_high),
+                 colour = "grey40",
+                 arrow = arrow(length = unit(0.12, "cm"), type = "closed"),
+                 alpha = 0.4, linewidth = 0.4) +
+    geom_point(aes(colour = salt_condition), size = 2, alpha = 0.85) +
+    scale_colour_manual(values = cond_colors, name = "Salt condition") +
+    scale_fill_manual(values = cond_colors, name = "Salt condition") +
+    labs(x = sprintf("PC1 (%.1f%%)", pct[1]),
+         y = sprintf("PC2 (%.1f%%)", pct[2]),
+         title = "Bray-Curtis PCoA — SALT-3 + BEAM combined",
+         subtitle = sprintf("PERMANOVA: R² = %.3f | p = %s", perm_r2, fmt_p(perm_p))) +
+    theme_Publication()
+
+ggsave("results/microbiome/combined/pcoa_combined.pdf", p_pcoa,
+       width = 7, height = 6, device = cairo_pdf)
+cat("Saved: pcoa_combined.pdf\n")
 
 # ── Within-person Bray-Curtis distances ───────────────────────────────────────
 bray_mat <- as.matrix(bray)
