@@ -1,6 +1,6 @@
 # Microbiome compositional plots — SALT-3
 # Barbara Verhaar, bjh.verhaar@gmail.com
-# CKD and DKD merged into CKD/DKD for adequate sample size
+# Groups by screening (baseline) eGFR: <60 vs ≥60 ml/min/1.73m² (fixed per participant)
 
 library(tidyverse)
 library(ggthemes)
@@ -37,13 +37,19 @@ theme_composition <- function(base_size = 14, base_family = "sans") {
 }
 
 # ── Demographics ───────────────────────────────────────────────────────────────
+# Screening eGFR — fixed baseline kidney-function group per participant
+egfr_baseline <- readRDS("data/processed_data/SALT3_long_labs.rds") %>%
+    filter(visit == "screening") %>%
+    select(participant_id, eGFR)
+
 demo <- readRDS("data/processed_data/SALT3_long_demographics.rds") %>%
   filter(visit %in% c("HSD", "LSD")) %>%
+  left_join(egfr_baseline, by = "participant_id") %>%
   mutate(
-    diagnosis_group2 = case_when(
-      diagnosis_group == "Healthy"            ~ "Healthy",
-      diagnosis_group %in% c("CKD", "DKD")   ~ "CKD/DKD"
-    ) %>% factor(levels = c("Healthy", "CKD/DKD")),
+    egfr_group = case_when(
+      eGFR >= 60 ~ "≥60 ml/min",
+      eGFR <  60 ~ "<60 ml/min"
+    ) %>% factor(levels = c("≥60 ml/min", "<60 ml/min")),
     visit = factor(visit, levels = c("LSD", "HSD"),
                    labels = c("Low-salt diet", "High-salt diet"))
   )
@@ -64,7 +70,7 @@ parse_metaphlan <- function(mp_raw, level = c("species", "genus", "family")) {
 
 # ── Compositional plot builder ─────────────────────────────────────────────────
 # x-axis  = diet (HSD / LSD)
-# facet   = diagnosis group (Healthy / CKD/DKD)
+# facet   = eGFR group (≥60 ml/min / <60 ml/min)
 # Each bar shows mean relative abundance across samples in that group × diet.
 make_comp_plot <- function(mp_long, demo, title_suffix = "species", n_top = 20) {
 
@@ -79,10 +85,10 @@ make_comp_plot <- function(mp_long, demo, title_suffix = "species", n_top = 20) 
     mutate(Tax2 = if_else(Tax %in% top_taxa, Tax, "Other")) %>%
     group_by(Tax2, sample_id) %>%
     summarise(Abundance = sum(Abundance), .groups = "drop") %>%
-    left_join(demo %>% select(sample_id, visit, diagnosis_group2),
+    left_join(demo %>% select(sample_id, visit, egfr_group),
               by = "sample_id") %>%
-    filter(!is.na(diagnosis_group2)) %>%
-    group_by(Tax2, visit, diagnosis_group2) %>%
+    filter(!is.na(egfr_group)) %>%
+    group_by(Tax2, visit, egfr_group) %>%
     summarise(Abundance = mean(Abundance), .groups = "drop") %>%
     mutate(
       Tax2 = fct_reorder(Tax2, Abundance),
@@ -107,7 +113,7 @@ make_comp_plot <- function(mp_long, demo, title_suffix = "species", n_top = 20) 
       fill  = ""
     ) +
     scale_y_continuous(expand = c(0, 0)) +
-    facet_grid(~diagnosis_group2) +
+    facet_grid(~egfr_group) +
     theme_composition()
 }
 
@@ -122,21 +128,21 @@ mp_raw <- read_tsv("data/processed_data/metaphlan_salt.txt",
 mp_species_long <- parse_metaphlan(mp_raw, "species")
 
 (comp_species <- make_comp_plot(mp_species_long, demo, "species"))
-ggsave("results/microbiome/compositionalplots/speciescomp_diagnosisgroup.pdf",
+ggsave("results/microbiome/compositionalplots/speciescomp_egfrgroup.pdf",
        comp_species, width = 9, height = 7)
 
 # ── Genus ──────────────────────────────────────────────────────────────────────
 mp_genus_long <- parse_metaphlan(mp_raw, "genus")
 
 (comp_genus <- make_comp_plot(mp_genus_long, demo, "genus"))
-ggsave("results/microbiome/compositionalplots/genuscomp_diagnosisgroup.pdf",
+ggsave("results/microbiome/compositionalplots/genuscomp_egfrgroup.pdf",
        comp_genus, width = 9, height = 7)
 
 # ── Family ─────────────────────────────────────────────────────────────────────
 mp_family_long <- parse_metaphlan(mp_raw, "family")
 
 (comp_family <- make_comp_plot(mp_family_long, demo, "family"))
-ggsave("results/microbiome/compositionalplots/familycomp_diagnosisgroup.pdf",
+ggsave("results/microbiome/compositionalplots/familycomp_egfrgroup.pdf",
        comp_family, width = 9, height = 7)
 
 message("Done. Plots written to results/microbiome/compositionalplots/")

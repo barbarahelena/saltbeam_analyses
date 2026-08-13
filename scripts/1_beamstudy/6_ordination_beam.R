@@ -19,8 +19,8 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
             plot.title       = element_text(face = "bold", size = rel(0.8), hjust = 0.5),
             plot.subtitle    = element_text(hjust = 0.5, size = rel(0.7)),
             text             = element_text(),
-            panel.background = element_rect(colour = NA),
-            plot.background  = element_rect(colour = NA),
+            panel.background = element_rect(colour = NA, fill = NA),
+            plot.background  = element_rect(colour = NA, fill = NA),
             panel.border     = element_rect(colour = NA),
             axis.title       = element_text(face = "bold", size = rel(0.8)),
             axis.title.y     = element_text(angle = 90, vjust = 2),
@@ -75,7 +75,14 @@ meta <- tibble(sample_id = rownames(mat_full)) %>%
     ) %>%
     filter(participant_id %in% placebo_ids,
            visit %in% c("V2", "V4", "V5")) %>%
-    left_join(demo_wide, by = "participant_id") %>%
+    left_join(demo_wide, by = "participant_id")
+
+# Urine sodium (compliance marker) — same source used for the LMM covariate model
+beam_labs <- readRDS("data/BEAM/lab_results.RDS") %>%
+    rename(participant_id = ID) %>%
+    select(participant_id, visit, UrineSodium)
+meta <- meta %>%
+    left_join(beam_labs, by = c("participant_id", "visit")) %>%
     mutate(visit = factor(visit, levels = c("V2", "V4", "V5")))
 
 mat <- mat_full[meta$sample_id, ]
@@ -104,6 +111,19 @@ perm_all <- adonis2(bray ~ visit, data = meta,
 p_perm   <- perm_all["visit", "Pr(>F)"]
 cat(sprintf("\nPERMANOVA — overall visit effect: R2 = %.3f, p = %s\n",
             perm_all["visit", "R2"], fmt_p(p_perm)))
+
+# ── PERMANOVA adjusted for urine sodium (compliance) ───────────────────────────
+meta_urine <- meta %>% filter(!is.na(UrineSodium))
+mat_urine  <- mat[meta_urine$sample_id, ]
+bray_urine <- vegdist(mat_urine, method = "bray")
+
+set.seed(1234)
+perm_urine    <- adonis2(bray_urine ~ visit + UrineSodium, data = meta_urine,
+                         strata = meta_urine$participant_id, by = "term")
+p_perm_urine  <- perm_urine["visit", "Pr(>F)"]
+r2_perm_urine <- perm_urine["visit", "R2"]
+cat(sprintf("PERMANOVA — overall visit effect, adjusted for urine sodium (n=%d): R2 = %.3f, p = %s\n",
+            nrow(meta_urine), r2_perm_urine, fmt_p(p_perm_urine)))
 
 # Pairwise PERMANOVA (V2 vs V4, V2 vs V5, V4 vs V5)
 run_pairwise_perm <- function(vis_a, vis_b) {
@@ -175,8 +195,13 @@ p_pcoa <- ggplot(df_pc, aes(Axis.1, Axis.2, color = visit)) +
     xlab(paste0("PCo1 (", round(expl_var[1], 1), "%)")) +
     ylab(paste0("PCo2 (", round(expl_var[2], 1), "%)")) +
     annotate("text", x = Inf, y = Inf, hjust = 1.05, vjust = 1.8,
-             label = paste0("PERMANOVA p = ", fmt_p(p_perm)),
+             label = sprintf("PERMANOVA R² = %.3f, p = %s",
+                             perm_all["visit", "R2"], fmt_p(p_perm)),
              size = 3.2, colour = "grey30") +
+    annotate("text", x = Inf, y = Inf, hjust = 1.05, vjust = 3.6,
+             label = sprintf("Adj. urine Na: R² = %.3f, p = %s (n=%d)",
+                             r2_perm_urine, fmt_p(p_perm_urine), nrow(meta_urine)),
+             size = 2.6, colour = "grey45") +
     annotate("text", x = Inf, y = -Inf, hjust = 1.05, vjust = -0.5,
              label = "— V2→V4   –– V4→V5",
              size = 2.8, colour = "grey50") +
@@ -208,6 +233,19 @@ p_v2v4    <- perm_v2v4["visit", "Pr(>F)"]
 cat(sprintf("\nPERMANOVA — V2 vs V4 (treatment effect): R2 = %.3f, p = %s\n",
             perm_v2v4["visit", "R2"], fmt_p(p_v2v4)))
 
+# PERMANOVA adjusted for urine sodium (compliance)
+meta_v2v4_urine <- meta_v2v4 %>% filter(!is.na(UrineSodium))
+mat_v2v4_urine  <- mat_v2v4[meta_v2v4_urine$sample_id, ]
+bray_v2v4_urine <- vegdist(mat_v2v4_urine, method = "bray")
+
+set.seed(1234)
+perm_v2v4_urine    <- adonis2(bray_v2v4_urine ~ visit + UrineSodium, data = meta_v2v4_urine,
+                              strata = meta_v2v4_urine$participant_id, by = "term")
+p_v2v4_urine  <- perm_v2v4_urine["visit", "Pr(>F)"]
+r2_v2v4_urine <- perm_v2v4_urine["visit", "R2"]
+cat(sprintf("PERMANOVA — V2 vs V4, adjusted for urine sodium (n=%d): R2 = %.3f, p = %s\n",
+            nrow(meta_v2v4_urine), r2_v2v4_urine, fmt_p(p_v2v4_urine)))
+
 df_pc_v2v4 <- as.data.frame(pcoord_v2v4$vectors[, c("Axis.1", "Axis.2")]) %>%
     rownames_to_column("sample_id") %>%
     left_join(meta_v2v4, by = "sample_id")
@@ -231,8 +269,13 @@ p_pcoa_v2v4 <- ggplot(df_pc_v2v4, aes(Axis.1, Axis.2, color = visit)) +
     xlab(paste0("PCo1 (", round(expl_v2v4[1], 1), "%)")) +
     ylab(paste0("PCo2 (", round(expl_v2v4[2], 1), "%)")) +
     annotate("text", x = Inf, y = Inf, hjust = 1.05, vjust = 1.8,
-             label = paste0("PERMANOVA p = ", fmt_p(p_v2v4)),
+             label = sprintf("PERMANOVA R² = %.3f, p = %s",
+                             perm_v2v4["visit", "R2"], fmt_p(p_v2v4)),
              size = 3.2, colour = "grey30") +
+    annotate("text", x = Inf, y = Inf, hjust = 1.05, vjust = 3.6,
+             label = sprintf("Adj. urine Na: R² = %.3f, p = %s (n=%d)",
+                             r2_v2v4_urine, fmt_p(p_v2v4_urine), nrow(meta_v2v4_urine)),
+             size = 2.6, colour = "grey45") +
     labs(color = "Visit",
          title = "Bray-Curtis PCoA — Baseline vs Treatment (V2 vs V4)") +
     theme_Publication()
@@ -393,10 +436,14 @@ message("Delta Bray-Curtis done.")
 
 # ── PERMANOVA summary table ────────────────────────────────────────────────────
 perm_summary <- tibble(
-    group     = c("All visits (overall)", perm_pairs$comparison),
-    n_samples = c(nrow(mat), perm_pairs$n_samples),
-    R2        = c(round(perm_all["visit", "R2"], 4), perm_pairs$R2),
-    p_value   = c(round(p_perm, 4), perm_pairs$p_value)
+    group     = c("All visits (overall)", perm_pairs$comparison,
+                  "All visits (adj. urine Na)", "V2 vs V4 (adj. urine Na)"),
+    n_samples = c(nrow(mat), perm_pairs$n_samples,
+                  nrow(meta_urine), nrow(meta_v2v4_urine)),
+    R2        = c(round(perm_all["visit", "R2"], 4), perm_pairs$R2,
+                  round(r2_perm_urine, 4), round(r2_v2v4_urine, 4)),
+    p_value   = c(round(p_perm, 4), perm_pairs$p_value,
+                  round(p_perm_urine, 4), round(p_v2v4_urine, 4))
 )
 print(perm_summary)
 write.csv2(perm_summary,

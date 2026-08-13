@@ -18,8 +18,8 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
             plot.title       = element_text(face = "bold", size = rel(0.8), hjust = 0.5),
             plot.subtitle    = element_text(hjust = 0.5, size = rel(0.65)),
             text             = element_text(),
-            panel.background = element_rect(colour = NA),
-            plot.background  = element_rect(colour = NA),
+            panel.background = element_rect(colour = NA, fill = NA),
+            plot.background  = element_rect(colour = NA, fill = NA),
             panel.border     = element_rect(colour = NA),
             axis.title       = element_text(face = "bold", size = rel(0.8)),
             axis.title.y     = element_text(angle = 90, vjust = 2),
@@ -84,8 +84,8 @@ cat(sprintf("Samples: %d  |  Participants: %d\n",
 print(table(df_all$visit))
 
 # ── Prevalence filter ──────────────────────────────────────────────────────────
-abund_thr <- 0.05
-prev_thr  <- 0.25
+abund_thr <- 0.005
+prev_thr  <- 0.15
 
 species_cols <- setdiff(names(mp_species), "sample_id")
 species_cols <- species_cols[!grepl("^s__GGB", species_cols)]

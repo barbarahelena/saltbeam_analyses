@@ -1,7 +1,8 @@
 # Linear mixed models for shotgun microbiome — SALT-3
 # Barbara Verhaar, bjh.verhaar@gmail.com
 # Tests change in species abundance from LSD to HSD
-# Three analyses: (1) all participants, (2) Healthy only, (3) CKD/DKD (CKD + DKD pooled)
+# Three analyses: (1) all participants, (2) eGFR >=60 ml/min, (3) eGFR <60 ml/min
+# eGFR grouping is based on screening (baseline) eGFR — fixed per participant
 
 library(tidyverse)
 library(ggthemes)
@@ -40,13 +41,19 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
 }
 
 # ── Demographics ───────────────────────────────────────────────────────────────
+# Screening eGFR — fixed baseline kidney-function group per participant
+egfr_baseline <- readRDS("data/processed_data/SALT3_long_labs.rds") %>%
+    filter(visit == "screening") %>%
+    select(participant_id, eGFR)
+
 demo <- readRDS("data/processed_data/SALT3_long_demographics.rds") %>%
     filter(visit %in% c("HSD", "LSD"), !is.na(sample_id)) %>%
+    left_join(egfr_baseline, by = "participant_id") %>%
     mutate(
-        diagnosis_group2 = case_when(
-            diagnosis_group == "Healthy"          ~ "Healthy",
-            diagnosis_group %in% c("CKD", "DKD") ~ "CKD/DKD"
-        ) %>% factor(levels = c("Healthy", "CKD/DKD")),
+        egfr_group = case_when(
+            eGFR >= 60 ~ "≥60 ml/min",
+            eGFR <  60 ~ "<60 ml/min"
+        ) %>% factor(levels = c("≥60 ml/min", "<60 ml/min")),
         visit = factor(visit, levels = c("LSD", "HSD"))
     )
 
@@ -69,7 +76,7 @@ df_all <- demo %>%
 
 cat(sprintf("Participants with paired HSD/LSD microbiome samples: %d\n",
             n_distinct(df_all$participant_id)))
-print(table(unique(df_all[, c("participant_id", "diagnosis_group2")])$diagnosis_group2))
+print(table(unique(df_all[, c("participant_id", "egfr_group")])$egfr_group))
 
 # ── Prevalence filter ──────────────────────────────────────────────────────────
 abund_thr <- 0.05
@@ -78,12 +85,12 @@ prev_thr  <- 0.25
 species_cols <- setdiff(names(mp_species), "sample_id")
 species_cols <- species_cols[!grepl("^s__GGB", species_cols)]
 
-lsd_all <- df_all %>% filter(visit == "LSD")
-hsd_all <- df_all %>% filter(visit == "HSD")
-lsd_h   <- df_all %>% filter(visit == "LSD", diagnosis_group2 == "Healthy")
-hsd_h   <- df_all %>% filter(visit == "HSD", diagnosis_group2 == "Healthy")
-lsd_c   <- df_all %>% filter(visit == "LSD", diagnosis_group2 == "CKD/DKD")
-hsd_c   <- df_all %>% filter(visit == "HSD", diagnosis_group2 == "CKD/DKD")
+lsd_all  <- df_all %>% filter(visit == "LSD")
+hsd_all  <- df_all %>% filter(visit == "HSD")
+lsd_ge60 <- df_all %>% filter(visit == "LSD", egfr_group == "≥60 ml/min")
+hsd_ge60 <- df_all %>% filter(visit == "HSD", egfr_group == "≥60 ml/min")
+lsd_lt60 <- df_all %>% filter(visit == "LSD", egfr_group == "<60 ml/min")
+hsd_lt60 <- df_all %>% filter(visit == "HSD", egfr_group == "<60 ml/min")
 
 prev_ok <- function(df1, df2, sp) {
     p1 <- sum(df1[[sp]] > abund_thr, na.rm = TRUE) / nrow(df1)
@@ -91,12 +98,12 @@ prev_ok <- function(df1, df2, sp) {
     p1 >= prev_thr | p2 >= prev_thr
 }
 
-pass_all     <- vapply(species_cols, function(sp) prev_ok(lsd_all, hsd_all, sp), logical(1))
-pass_healthy <- vapply(species_cols, function(sp) prev_ok(lsd_h,   hsd_h,   sp), logical(1))
-pass_ckd     <- vapply(species_cols, function(sp) prev_ok(lsd_c,   hsd_c,   sp), logical(1))
+pass_all  <- vapply(species_cols, function(sp) prev_ok(lsd_all,  hsd_all,  sp), logical(1))
+pass_ge60 <- vapply(species_cols, function(sp) prev_ok(lsd_ge60, hsd_ge60, sp), logical(1))
+pass_lt60 <- vapply(species_cols, function(sp) prev_ok(lsd_lt60, hsd_lt60, sp), logical(1))
 
 species_keep          <- species_cols[pass_all]
-species_keep_subgroup <- species_cols[pass_healthy & pass_ckd]
+species_keep_subgroup <- species_cols[pass_ge60 & pass_lt60]
 
 cat(sprintf("\nSpecies — all: %d | subgroup: %d\n",
             length(species_keep), length(species_keep_subgroup)))
@@ -176,18 +183,18 @@ cat(sprintf("Saved lmm_results_all.csv — %d species, %d significant (p<0.05)\n
             nrow(res_all), sum(res_all$pval < 0.05)))
 
 # ══════════════════════════════════════════════════════════════════════════════
-# LMM — HEALTHY ONLY
+# LMM — eGFR >=60 ml/min ONLY
 # ══════════════════════════════════════════════════════════════════════════════
 
-cat("\nRunning LMM — Healthy only...\n")
-df_healthy <- df_clr %>% filter(diagnosis_group2 == "Healthy")
-lmm_healthy <- list()
+cat("\nRunning LMM — eGFR ≥60 ml/min only...\n")
+df_ge60 <- df_clr %>% filter(egfr_group == "≥60 ml/min")
+lmm_ge60 <- list()
 
 for (sp in species_keep_subgroup) {
-    df_healthy$y <- df_healthy[[sp]]
+    df_ge60$y <- df_ge60[[sp]]
     fit <- tryCatch(
         suppressWarnings(lmer(y ~ visit + ur24_sodium + feces_bristol + (1 | participant_id),
-                              data = df_healthy, REML = FALSE)),
+                              data = df_ge60, REML = FALSE)),
         error = function(e) NULL
     )
     if (is.null(fit)) next
@@ -195,7 +202,7 @@ for (sp in species_keep_subgroup) {
     if (!p_col %in% colnames(coef_tab)) next
     r <- grep("^visitHSD$", rownames(coef_tab))
     if (length(r) == 0) next
-    lmm_healthy[[length(lmm_healthy) + 1]] <- tibble(
+    lmm_ge60[[length(lmm_ge60) + 1]] <- tibble(
         species  = sp,
         Tax      = gsub("_", " ", sub("s__", "", sp)),
         estimate = round(coef_tab[r, "Estimate"], 4),
@@ -206,29 +213,29 @@ for (sp in species_keep_subgroup) {
     )
 }
 
-res_healthy <- bind_rows(lmm_healthy) %>%
+res_ge60 <- bind_rows(lmm_ge60) %>%
     mutate(qval = p.adjust(pval, method = "fdr"),
            sig  = case_when(pval < 0.001 ~ "***", pval < 0.01 ~ "**",
                             pval < 0.05 ~ "*", TRUE ~ "")) %>%
     arrange(pval)
 
-write.csv2(res_healthy, "results/microbiome/lmm/lmm_results_healthy.csv", row.names = FALSE)
-cat(sprintf("Saved lmm_results_healthy.csv — %d species, %d significant\n",
-            nrow(res_healthy), sum(res_healthy$pval < 0.05)))
+write.csv2(res_ge60, "results/microbiome/lmm/lmm_results_egfr_ge60.csv", row.names = FALSE)
+cat(sprintf("Saved lmm_results_egfr_ge60.csv — %d species, %d significant\n",
+            nrow(res_ge60), sum(res_ge60$pval < 0.05)))
 
 # ══════════════════════════════════════════════════════════════════════════════
-# LMM — CKD/DKD ONLY
+# LMM — eGFR <60 ml/min ONLY
 # ══════════════════════════════════════════════════════════════════════════════
 
-cat("\nRunning LMM — CKD/DKD only...\n")
-df_ckd <- df_clr %>% filter(diagnosis_group2 == "CKD/DKD")
-lmm_ckd <- list()
+cat("\nRunning LMM — eGFR <60 ml/min only...\n")
+df_lt60 <- df_clr %>% filter(egfr_group == "<60 ml/min")
+lmm_lt60 <- list()
 
 for (sp in species_keep_subgroup) {
-    df_ckd$y <- df_ckd[[sp]]
+    df_lt60$y <- df_lt60[[sp]]
     fit <- tryCatch(
         suppressWarnings(lmer(y ~ visit + ur24_sodium + feces_bristol + (1 | participant_id),
-                              data = df_ckd, REML = FALSE)),
+                              data = df_lt60, REML = FALSE)),
         error = function(e) NULL
     )
     if (is.null(fit)) next
@@ -236,7 +243,7 @@ for (sp in species_keep_subgroup) {
     if (!p_col %in% colnames(coef_tab)) next
     r <- grep("^visitHSD$", rownames(coef_tab))
     if (length(r) == 0) next
-    lmm_ckd[[length(lmm_ckd) + 1]] <- tibble(
+    lmm_lt60[[length(lmm_lt60) + 1]] <- tibble(
         species  = sp,
         Tax      = gsub("_", " ", sub("s__", "", sp)),
         estimate = round(coef_tab[r, "Estimate"], 4),
@@ -247,15 +254,15 @@ for (sp in species_keep_subgroup) {
     )
 }
 
-res_ckd <- bind_rows(lmm_ckd) %>%
+res_lt60 <- bind_rows(lmm_lt60) %>%
     mutate(qval = p.adjust(pval, method = "fdr"),
            sig  = case_when(pval < 0.001 ~ "***", pval < 0.01 ~ "**",
                             pval < 0.05 ~ "*", TRUE ~ "")) %>%
     arrange(pval)
 
-write.csv2(res_ckd, "results/microbiome/lmm/lmm_results_ckd.csv", row.names = FALSE)
-cat(sprintf("Saved lmm_results_ckd.csv — %d species, %d significant\n",
-            nrow(res_ckd), sum(res_ckd$pval < 0.05)))
+write.csv2(res_lt60, "results/microbiome/lmm/lmm_results_egfr_lt60.csv", row.names = FALSE)
+cat(sprintf("Saved lmm_results_egfr_lt60.csv — %d species, %d significant\n",
+            nrow(res_lt60), sum(res_lt60$pval < 0.05)))
 
 # ══════════════════════════════════════════════════════════════════════════════
 # PLOTS
@@ -302,19 +309,19 @@ cat(sprintf("\nAll — increased: %d, decreased: %d\n", nrow(all_up), nrow(all_d
 save_plots(all_up,   df_clr,     "results/microbiome/lmm/lmm_plots_all_increased.pdf")
 save_plots(all_down, df_clr,     "results/microbiome/lmm/lmm_plots_all_decreased.pdf")
 
-# Healthy
-hlt_up   <- res_healthy %>% filter(pval < 0.05, estimate > 0) %>% arrange(pval)
-hlt_down <- res_healthy %>% filter(pval < 0.05, estimate < 0) %>% arrange(pval)
-cat(sprintf("Healthy — increased: %d, decreased: %d\n", nrow(hlt_up), nrow(hlt_down)))
-save_plots(hlt_up,   df_healthy, "results/microbiome/lmm/lmm_plots_healthy_increased.pdf")
-save_plots(hlt_down, df_healthy, "results/microbiome/lmm/lmm_plots_healthy_decreased.pdf")
+# eGFR ≥60 ml/min
+ge60_up   <- res_ge60 %>% filter(pval < 0.05, estimate > 0) %>% arrange(pval)
+ge60_down <- res_ge60 %>% filter(pval < 0.05, estimate < 0) %>% arrange(pval)
+cat(sprintf("eGFR ≥60 ml/min — increased: %d, decreased: %d\n", nrow(ge60_up), nrow(ge60_down)))
+save_plots(ge60_up,   df_ge60, "results/microbiome/lmm/lmm_plots_egfr_ge60_increased.pdf")
+save_plots(ge60_down, df_ge60, "results/microbiome/lmm/lmm_plots_egfr_ge60_decreased.pdf")
 
-# CKD/DKD
-ckd_up   <- res_ckd %>% filter(pval < 0.05, estimate > 0) %>% arrange(pval)
-ckd_down <- res_ckd %>% filter(pval < 0.05, estimate < 0) %>% arrange(pval)
-cat(sprintf("CKD/DKD — increased: %d, decreased: %d\n", nrow(ckd_up), nrow(ckd_down)))
-save_plots(ckd_up,   df_ckd,    "results/microbiome/lmm/lmm_plots_ckd_increased.pdf")
-save_plots(ckd_down, df_ckd,    "results/microbiome/lmm/lmm_plots_ckd_decreased.pdf")
+# eGFR <60 ml/min
+lt60_up   <- res_lt60 %>% filter(pval < 0.05, estimate > 0) %>% arrange(pval)
+lt60_down <- res_lt60 %>% filter(pval < 0.05, estimate < 0) %>% arrange(pval)
+cat(sprintf("eGFR <60 ml/min — increased: %d, decreased: %d\n", nrow(lt60_up), nrow(lt60_down)))
+save_plots(lt60_up,   df_lt60, "results/microbiome/lmm/lmm_plots_egfr_lt60_increased.pdf")
+save_plots(lt60_down, df_lt60, "results/microbiome/lmm/lmm_plots_egfr_lt60_decreased.pdf")
 
 # ══════════════════════════════════════════════════════════════════════════════
 # LACTOBACILLUS TARGETED ANALYSIS
