@@ -1,7 +1,8 @@
 # Linear mixed models for HUMAnN metabolic pathways — SALT-3
 # Barbara Verhaar, bjh.verhaar@gmail.com
 # Tests change in pathway abundance from LSD to HSD (RPK values, log2-transformed)
-# Three analyses: (1) all participants, (2) Healthy only, (3) CKD/DKD (pooled)
+# Three analyses: (1) all participants, (2) eGFR ≥60 ml/min only, (3) eGFR <60 ml/min only
+# eGFR grouping is based on screening (baseline) eGFR — fixed per participant
 
 library(tidyverse)
 library(ggthemes)
@@ -40,13 +41,19 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
 }
 
 # ── Demographics ───────────────────────────────────────────────────────────────
+# Screening eGFR — fixed baseline kidney-function group per participant
+egfr_baseline <- readRDS("data/processed_data/SALT3_long_labs.rds") %>%
+    filter(visit == "screening") %>%
+    select(participant_id, eGFR)
+
 demo <- readRDS("data/processed_data/SALT3_long_demographics.rds") %>%
     filter(visit %in% c("HSD", "LSD"), !is.na(sample_id)) %>%
+    left_join(egfr_baseline, by = "participant_id") %>%
     mutate(
-        diagnosis_group2 = case_when(
-            diagnosis_group == "Healthy"          ~ "Healthy",
-            diagnosis_group %in% c("CKD", "DKD") ~ "CKD/DKD"
-        ) %>% factor(levels = c("Healthy", "CKD/DKD")),
+        egfr_group = case_when(
+            eGFR >= 60 ~ "≥60 ml/min",
+            eGFR <  60 ~ "<60 ml/min"
+        ) %>% factor(levels = c("≥60 ml/min", "<60 ml/min")),
         visit = factor(visit, levels = c("LSD", "HSD"))
     )
 
@@ -85,8 +92,8 @@ df_all <- demo %>%
 
 cat(sprintf("Participants with paired HSD/LSD pathway samples: %d\n",
             n_distinct(df_all$participant_id)))
-cat("N per diagnosis group:\n")
-print(table(unique(df_all[, c("participant_id", "diagnosis_group2")])$diagnosis_group2))
+cat("N per eGFR group:\n")
+print(table(unique(df_all[, c("participant_id", "egfr_group")])$egfr_group))
 
 pathway_cols <- pathway_lookup$pathway_id
 
@@ -111,18 +118,18 @@ cat(sprintf("\nPathways after prevalence filter (combined, OR across diets): %d 
             length(pathways_keep), length(pathway_cols)))
 
 # Subgroup filter: OR across diets within each group, AND across both groups.
-lsd_h <- df_all %>% filter(visit == "LSD", diagnosis_group2 == "Healthy")
-hsd_h <- df_all %>% filter(visit == "HSD", diagnosis_group2 == "Healthy")
-lsd_c <- df_all %>% filter(visit == "LSD", diagnosis_group2 == "CKD/DKD")
-hsd_c <- df_all %>% filter(visit == "HSD", diagnosis_group2 == "CKD/DKD")
+lsd_ge60 <- df_all %>% filter(visit == "LSD", egfr_group == "≥60 ml/min")
+hsd_ge60 <- df_all %>% filter(visit == "HSD", egfr_group == "≥60 ml/min")
+lsd_lt60 <- df_all %>% filter(visit == "LSD", egfr_group == "<60 ml/min")
+hsd_lt60 <- df_all %>% filter(visit == "HSD", egfr_group == "<60 ml/min")
 
-pass_healthy <- vapply(pathway_cols,
-                       function(pw) prev_in_diet(lsd_h, pw) | prev_in_diet(hsd_h, pw),
-                       logical(1))
-pass_ckd <- vapply(pathway_cols,
-                   function(pw) prev_in_diet(lsd_c, pw) | prev_in_diet(hsd_c, pw),
-                   logical(1))
-pathways_keep_subgroup <- pathway_cols[pass_healthy & pass_ckd]
+pass_ge60 <- vapply(pathway_cols,
+                    function(pw) prev_in_diet(lsd_ge60, pw) | prev_in_diet(hsd_ge60, pw),
+                    logical(1))
+pass_lt60 <- vapply(pathway_cols,
+                    function(pw) prev_in_diet(lsd_lt60, pw) | prev_in_diet(hsd_lt60, pw),
+                    logical(1))
+pathways_keep_subgroup <- pathway_cols[pass_ge60 & pass_lt60]
 cat(sprintf("Pathways after prevalence filter (subgroups, OR per diet AND per group): %d / %d\n",
             length(pathways_keep_subgroup), length(pathway_cols)))
 
@@ -191,24 +198,24 @@ add_directional_fdr <- function(res) {
 cat("\nRunning LMM — all participants...\n")
 res_all <- run_lmm(df_log, pathways_keep) %>% add_directional_fdr()
 
-cat("Running LMM — Healthy only...\n")
-res_healthy <- run_lmm(df_log %>% filter(diagnosis_group2 == "Healthy"),
-                       pathways_keep_subgroup) %>% add_directional_fdr()
+cat("Running LMM — eGFR ≥60 ml/min only...\n")
+res_ge60 <- run_lmm(df_log %>% filter(egfr_group == "≥60 ml/min"),
+                    pathways_keep_subgroup) %>% add_directional_fdr()
 
-cat("Running LMM — CKD/DKD only...\n")
-res_ckd <- run_lmm(df_log %>% filter(diagnosis_group2 == "CKD/DKD"),
-                   pathways_keep_subgroup) %>% add_directional_fdr()
+cat("Running LMM — eGFR <60 ml/min only...\n")
+res_lt60 <- run_lmm(df_log %>% filter(egfr_group == "<60 ml/min"),
+                    pathways_keep_subgroup) %>% add_directional_fdr()
 
 # ── Save results ───────────────────────────────────────────────────────────────
 dir.create("results/microbiome/pathways", recursive = TRUE, showWarnings = FALSE)
-write.csv2(res_all,     "results/microbiome/pathways/lmm_pathways_all.csv",     row.names = FALSE)
-write.csv2(res_healthy, "results/microbiome/pathways/lmm_pathways_healthy.csv", row.names = FALSE)
-write.csv2(res_ckd,     "results/microbiome/pathways/lmm_pathways_ckd.csv",     row.names = FALSE)
+write.csv2(res_all,   "results/microbiome/pathways/lmm_pathways_all.csv",         row.names = FALSE)
+write.csv2(res_ge60,  "results/microbiome/pathways/lmm_pathways_egfr_ge60.csv",   row.names = FALSE)
+write.csv2(res_lt60,  "results/microbiome/pathways/lmm_pathways_egfr_lt60.csv",   row.names = FALSE)
 
-cat(sprintf("\nSignificant (p < 0.05) — all: %d | Healthy: %d | CKD/DKD: %d\n",
-            sum(res_all$pval     < 0.05),
-            sum(res_healthy$pval < 0.05),
-            sum(res_ckd$pval     < 0.05)))
+cat(sprintf("\nSignificant (p < 0.05) — all: %d | eGFR ≥60 ml/min: %d | eGFR <60 ml/min: %d\n",
+            sum(res_all$pval  < 0.05),
+            sum(res_ge60$pval < 0.05),
+            sum(res_lt60$pval < 0.05)))
 
 # ── Plot helper ────────────────────────────────────────────────────────────────
 # Truncate long pathway descriptions for plot titles.
@@ -252,7 +259,7 @@ arrange_and_save <- function(plist, filename) {
 
 # ── Plots — split by direction of effect (HSD vs LSD) ─────────────────────────
 # estimate > 0 = higher on HSD; estimate < 0 = lower on HSD.
-# Applied separately for all participants, Healthy, and CKD/DKD.
+# Applied separately for all participants, eGFR ≥60 ml/min, and eGFR <60 ml/min.
 plot_group <- function(res_sub, df_sub, filename) {
     if (nrow(res_sub) == 0) return(invisible(NULL))
     plist <- lapply(seq_len(nrow(res_sub)), function(i)
@@ -262,8 +269,8 @@ plot_group <- function(res_sub, df_sub, filename) {
     message(sprintf("  Saved %d plots — %s", nrow(res_sub), basename(filename)))
 }
 
-df_healthy <- df_log %>% filter(diagnosis_group2 == "Healthy")
-df_ckd     <- df_log %>% filter(diagnosis_group2 == "CKD/DKD")
+df_ge60 <- df_log %>% filter(egfr_group == "≥60 ml/min")
+df_lt60 <- df_log %>% filter(egfr_group == "<60 ml/min")
 
 # All participants
 all_up   <- res_all %>% filter(pval < 0.05, estimate > 0) %>% arrange(pval)
@@ -273,18 +280,18 @@ cat(sprintf("\nAll — increased on HSD: %d, decreased on HSD: %d\n",
 plot_group(all_up,   df_log, "results/microbiome/pathways/lmm_plots_all_increased.pdf")
 plot_group(all_down, df_log, "results/microbiome/pathways/lmm_plots_all_decreased.pdf")
 
-# Healthy
-hlt_up   <- res_healthy %>% filter(pval < 0.05, estimate > 0) %>% arrange(pval)
-hlt_down <- res_healthy %>% filter(pval < 0.05, estimate < 0) %>% arrange(pval)
-cat(sprintf("Healthy — increased: %d, decreased: %d\n", nrow(hlt_up), nrow(hlt_down)))
-plot_group(hlt_up,   df_healthy, "results/microbiome/pathways/lmm_plots_healthy_increased.pdf")
-plot_group(hlt_down, df_healthy, "results/microbiome/pathways/lmm_plots_healthy_decreased.pdf")
+# eGFR ≥60 ml/min
+ge60_up   <- res_ge60 %>% filter(pval < 0.05, estimate > 0) %>% arrange(pval)
+ge60_down <- res_ge60 %>% filter(pval < 0.05, estimate < 0) %>% arrange(pval)
+cat(sprintf("eGFR ≥60 ml/min — increased: %d, decreased: %d\n", nrow(ge60_up), nrow(ge60_down)))
+plot_group(ge60_up,   df_ge60, "results/microbiome/pathways/lmm_plots_egfr_ge60_increased.pdf")
+plot_group(ge60_down, df_ge60, "results/microbiome/pathways/lmm_plots_egfr_ge60_decreased.pdf")
 
-# CKD/DKD
-ckd_up   <- res_ckd %>% filter(pval < 0.05, estimate > 0) %>% arrange(pval)
-ckd_down <- res_ckd %>% filter(pval < 0.05, estimate < 0) %>% arrange(pval)
-cat(sprintf("CKD/DKD — increased: %d, decreased: %d\n", nrow(ckd_up), nrow(ckd_down)))
-plot_group(ckd_up,   df_ckd, "results/microbiome/pathways/lmm_plots_ckd_increased.pdf")
-plot_group(ckd_down, df_ckd, "results/microbiome/pathways/lmm_plots_ckd_decreased.pdf")
+# eGFR <60 ml/min
+lt60_up   <- res_lt60 %>% filter(pval < 0.05, estimate > 0) %>% arrange(pval)
+lt60_down <- res_lt60 %>% filter(pval < 0.05, estimate < 0) %>% arrange(pval)
+cat(sprintf("eGFR <60 ml/min — increased: %d, decreased: %d\n", nrow(lt60_up), nrow(lt60_down)))
+plot_group(lt60_up,   df_lt60, "results/microbiome/pathways/lmm_plots_egfr_lt60_increased.pdf")
+plot_group(lt60_down, df_lt60, "results/microbiome/pathways/lmm_plots_egfr_lt60_decreased.pdf")
 
 message("Done. Results and plots written to results/microbiome/pathways/")

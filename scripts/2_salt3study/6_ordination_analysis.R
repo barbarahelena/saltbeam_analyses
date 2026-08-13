@@ -2,7 +2,8 @@
 # Barbara Verhaar, bjh.verhaar@gmail.com
 # Bray-Curtis PCoA (shotgun; no phylogenetic tree)
 # Arrows connect paired LSD → HSD samples to visualise diet-driven shift
-# Subgroup analyses: all participants, Healthy only, CKD/DKD (pooled)
+# Subgroup analyses: all participants, eGFR ≥60 ml/min, eGFR <60 ml/min
+# eGFR grouping is based on screening (baseline) eGFR — fixed per participant
 
 library(tidyverse)
 library(ggthemes)
@@ -48,13 +49,19 @@ fmt_p <- function(p) {
 }
 
 # ── Data ───────────────────────────────────────────────────────────────────────
+# Screening eGFR — fixed baseline kidney-function group per participant
+egfr_baseline <- readRDS("data/processed_data/SALT3_long_labs.rds") %>%
+    filter(visit == "screening") %>%
+    select(participant_id, eGFR)
+
 demo <- readRDS("data/processed_data/SALT3_long_demographics.rds") %>%
     filter(visit %in% c("HSD", "LSD"), !is.na(sample_id)) %>%
+    left_join(egfr_baseline, by = "participant_id") %>%
     mutate(
-        diagnosis_group2 = case_when(
-            diagnosis_group == "Healthy"          ~ "Healthy",
-            diagnosis_group %in% c("CKD", "DKD") ~ "CKD/DKD"
-        ) %>% factor(levels = c("Healthy", "CKD/DKD")),
+        egfr_group = case_when(
+            eGFR >= 60 ~ "≥60 ml/min",
+            eGFR <  60 ~ "<60 ml/min"
+        ) %>% factor(levels = c("≥60 ml/min", "<60 ml/min")),
         visit = factor(visit, levels = c("LSD", "HSD"))
     )
 
@@ -76,11 +83,17 @@ meta <- demo %>%
     filter(n_distinct(visit) == 2) %>%
     ungroup()
 
+# Urine sodium (24h) — same covariate used for the LMM compliance-adjusted model
+labs_urine <- readRDS("data/processed_data/SALT3_long_labs.rds") %>%
+    filter(visit %in% c("HSD", "LSD")) %>%
+    select(sample_id, ur24_sodium)
+meta <- meta %>% left_join(labs_urine, by = "sample_id")
+
 mat <- mat_full[meta$sample_id, ]
 
 cat(sprintf("Samples: %d  |  Participants: %d\n", nrow(mat), n_distinct(meta$participant_id)))
 cat("N per group × diet:\n")
-print(table(meta$diagnosis_group2, meta$visit))
+print(table(meta$egfr_group, meta$visit))
 
 dir.create("results/microbiome/betadiversity", recursive = TRUE, showWarnings = FALSE)
 
@@ -103,24 +116,50 @@ run_pcoa <- function(mat_sub, meta_sub) {
                       strata = meta_sub$participant_id, by = "term")
     p_perm <- perm["visit", "Pr(>F)"]
 
+    # PERMANOVA adjusted for urine sodium (subset with available data)
+    meta_urine <- meta_sub %>% filter(!is.na(ur24_sodium))
+    perm_urine <- NULL
+    if (n_distinct(meta_urine$visit) == 2 &&
+        min(table(meta_urine$visit)) >= 3) {
+        mat_urine  <- mat_sub[meta_urine$sample_id, ]
+        bray_urine <- vegdist(mat_urine, method = "bray")
+        set.seed(1234)
+        perm_urine <- adonis2(bray_urine ~ visit + ur24_sodium, data = meta_urine,
+                              strata = meta_urine$participant_id, by = "term")
+    }
+
     df_pc <- as.data.frame(pcoord$vectors[, c("Axis.1", "Axis.2")]) %>%
         rownames_to_column("sample_id") %>%
         left_join(meta_sub, by = "sample_id")
 
     # Arrow endpoints: one row per participant with LSD and HSD coordinates
     df_arrows <- df_pc %>%
-        select(participant_id, visit, Axis.1, Axis.2, diagnosis_group2) %>%
+        select(participant_id, visit, Axis.1, Axis.2, egfr_group) %>%
         pivot_wider(names_from = visit, values_from = c(Axis.1, Axis.2),
                     names_glue = "{.value}_{visit}")
 
     list(bray = bray, expl_var = expl_var, perm = perm, p_perm = p_perm,
+         perm_urine = perm_urine, n_urine = nrow(meta_urine),
          df_pc = df_pc, df_arrows = df_arrows)
 }
 
+# One or two annotation lines: base PERMANOVA, plus urine-sodium-adjusted if available
+perm_label <- function(res) {
+    lbl <- sprintf("PERMANOVA R² = %.3f, p = %s",
+                   res$perm["visit", "R2"], fmt_p(res$p_perm))
+    if (!is.null(res$perm_urine)) {
+        lbl <- paste0(lbl, sprintf("\nAdj. urine Na: R² = %.3f, p = %s (n=%d)",
+                                   res$perm_urine["visit", "R2"],
+                                   fmt_p(res$perm_urine["visit", "Pr(>F)"]),
+                                   res$n_urine))
+    }
+    lbl
+}
+
 # PCoA scatter with LSD→HSD arrows and 80%-norm ellipses per diet.
-# add_shape = TRUE  : encode diagnosis_group2 as point shape (combined plot).
-# facet     = TRUE  : facet by diagnosis_group2.
-# annot_df          : data frame with columns diagnosis_group2 + label for
+# add_shape = TRUE  : encode egfr_group as point shape (combined plot).
+# facet     = TRUE  : facet by egfr_group.
+# annot_df          : data frame with columns egfr_group + label for
 #                     per-facet annotations (avoids annotate() repeating on
 #                     every facet). If NULL, a single annotate() is used.
 make_pcoa_plot <- function(res, title, add_shape = FALSE, facet = FALSE,
@@ -149,20 +188,20 @@ make_pcoa_plot <- function(res, title, add_shape = FALSE, facet = FALSE,
     } else {
         p <- p + annotate("text", x = Inf, y = Inf, hjust = 1.05, vjust = 1.8,
                           size = 3.2, colour = "grey30",
-                          label = paste0("PERMANOVA p = ", fmt_p(res$p_perm)))
+                          label = perm_label(res))
     }
 
     if (add_shape) {
         p <- p +
-            geom_point(aes(color = visit, shape = diagnosis_group2),
+            geom_point(aes(color = visit, shape = egfr_group),
                        size = 2.5, alpha = 0.85) +
-            scale_shape_manual(values = c("Healthy" = 16, "CKD/DKD" = 17)) +
+            scale_shape_manual(values = c("≥60 ml/min" = 16, "<60 ml/min" = 17)) +
             labs(shape = "Group")
     } else {
         p <- p + geom_point(aes(color = visit), size = 2.5, alpha = 0.85)
     }
 
-    if (facet) p <- p + facet_wrap(~diagnosis_group2)
+    if (facet) p <- p + facet_wrap(~egfr_group)
     p
 }
 
@@ -179,45 +218,44 @@ p_all <- make_pcoa_plot(res_all,
 ggsave(p_all, filename = "results/microbiome/betadiversity/pcoa_all.pdf",
        width = 6, height = 5)
 
-# ── Healthy — subgroup ordination ──────────────────────────────────────────────
-meta_h <- meta %>% filter(diagnosis_group2 == "Healthy")
-mat_h  <- mat[meta_h$sample_id, ]
-res_h  <- run_pcoa(mat_h, meta_h)
+# ── eGFR ≥60 ml/min — subgroup ordination ──────────────────────────────────────
+meta_ge60 <- meta %>% filter(egfr_group == "≥60 ml/min")
+mat_ge60  <- mat[meta_ge60$sample_id, ]
+res_ge60  <- run_pcoa(mat_ge60, meta_ge60)
 
-cat(sprintf("PERMANOVA — Healthy: R2 = %.3f, p = %s\n",
-            res_h$perm["visit", "R2"], fmt_p(res_h$p_perm)))
+cat(sprintf("PERMANOVA — eGFR ≥60 ml/min: R2 = %.3f, p = %s\n",
+            res_ge60$perm["visit", "R2"], fmt_p(res_ge60$p_perm)))
 
-p_healthy <- make_pcoa_plot(res_h, title = "Bray-Curtis PCoA — Healthy")
-ggsave(p_healthy, filename = "results/microbiome/betadiversity/pcoa_healthy.pdf",
+p_ge60 <- make_pcoa_plot(res_ge60, title = "Bray-Curtis PCoA — eGFR ≥60 ml/min")
+ggsave(p_ge60, filename = "results/microbiome/betadiversity/pcoa_egfr_ge60.pdf",
        width = 6, height = 5)
 
-# ── CKD/DKD — subgroup ordination ─────────────────────────────────────────────
-meta_c <- meta %>% filter(diagnosis_group2 == "CKD/DKD")
-mat_c  <- mat[meta_c$sample_id, ]
-res_c  <- run_pcoa(mat_c, meta_c)
+# ── eGFR <60 ml/min — subgroup ordination ───────────────────────────────────────
+meta_lt60 <- meta %>% filter(egfr_group == "<60 ml/min")
+mat_lt60  <- mat[meta_lt60$sample_id, ]
+res_lt60  <- run_pcoa(mat_lt60, meta_lt60)
 
-cat(sprintf("PERMANOVA — CKD/DKD: R2 = %.3f, p = %s\n",
-            res_c$perm["visit", "R2"], fmt_p(res_c$p_perm)))
+cat(sprintf("PERMANOVA — eGFR <60 ml/min: R2 = %.3f, p = %s\n",
+            res_lt60$perm["visit", "R2"], fmt_p(res_lt60$p_perm)))
 
-p_ckd <- make_pcoa_plot(res_c, title = "Bray-Curtis PCoA — CKD/DKD")
-ggsave(p_ckd, filename = "results/microbiome/betadiversity/pcoa_ckd.pdf",
+p_lt60 <- make_pcoa_plot(res_lt60, title = "Bray-Curtis PCoA — eGFR <60 ml/min")
+ggsave(p_lt60, filename = "results/microbiome/betadiversity/pcoa_egfr_lt60.pdf",
        width = 6, height = 5)
 
-# Plot B: faceted by diagnosis group — per-group PERMANOVA labels via annot_df
+# Plot B: faceted by eGFR group — per-group PERMANOVA labels via annot_df
 perm_labels <- tibble(
-    diagnosis_group2 = factor(c("Healthy", "CKD/DKD"), levels = c("Healthy", "CKD/DKD")),
-    label = c(paste0("PERMANOVA p = ", fmt_p(res_h$p_perm)),
-              paste0("PERMANOVA p = ", fmt_p(res_c$p_perm)))
+    egfr_group = factor(c("≥60 ml/min", "<60 ml/min"), levels = c("≥60 ml/min", "<60 ml/min")),
+    label = c(perm_label(res_ge60), perm_label(res_lt60))
 )
 p_facet <- make_pcoa_plot(res_all,
-                          title    = "Bray-Curtis PCoA — by diagnosis group",
+                          title    = "Bray-Curtis PCoA — by eGFR group",
                           facet    = TRUE,
                           annot_df = perm_labels)
 ggsave(p_facet, filename = "results/microbiome/betadiversity/pcoa_faceted.pdf",
        width = 9, height = 5)
 
 # ── Combined subgroup panel ────────────────────────────────────────────────────
-p_subgroups <- ggarrange(p_healthy, p_ckd,
+p_subgroups <- ggarrange(p_ge60, p_lt60,
                          labels = c("A", "B"),
                          common.legend = TRUE, legend = "bottom",
                          ncol = 2)
@@ -225,13 +263,19 @@ ggsave(p_subgroups, filename = "results/microbiome/betadiversity/pcoa_subgroups.
        width = 11, height = 5)
 
 # ── PERMANOVA summary table ────────────────────────────────────────────────────
+get_urine_r2 <- function(res) if (is.null(res$perm_urine)) NA_real_ else res$perm_urine["visit", "R2"]
+get_urine_p  <- function(res) if (is.null(res$perm_urine)) NA_real_ else res$perm_urine["visit", "Pr(>F)"]
+
 perm_summary <- tibble(
-    group     = c("All participants", "Healthy", "CKD/DKD"),
-    n_samples = c(nrow(mat), nrow(mat_h), nrow(mat_c)),
-    R2        = c(res_all$perm["visit", "R2"],
-                  res_h$perm["visit",   "R2"],
-                  res_c$perm["visit",   "R2"]),
-    p_value   = c(res_all$p_perm, res_h$p_perm, res_c$p_perm)
+    group          = c("All participants", "eGFR ≥60 ml/min", "eGFR <60 ml/min"),
+    n_samples      = c(nrow(mat), nrow(mat_ge60), nrow(mat_lt60)),
+    R2             = c(res_all$perm["visit", "R2"],
+                       res_ge60$perm["visit",   "R2"],
+                       res_lt60$perm["visit",   "R2"]),
+    p_value        = c(res_all$p_perm, res_ge60$p_perm, res_lt60$p_perm),
+    n_urine        = c(res_all$n_urine, res_ge60$n_urine, res_lt60$n_urine),
+    R2_adj_urine   = c(get_urine_r2(res_all), get_urine_r2(res_ge60), get_urine_r2(res_lt60)),
+    p_adj_urine    = c(get_urine_p(res_all),  get_urine_p(res_ge60),  get_urine_p(res_lt60))
 ) %>%
     mutate(across(where(is.numeric), ~ round(.x, 4)))
 
@@ -258,7 +302,7 @@ p_shannon <- ggplot(df_shan, aes(x = visit, y = shannon)) +
     geom_line(aes(group = participant_id), color = "grey50",
               alpha = 0.5, linewidth = 0.4) +
     geom_point(aes(color = visit), alpha = 0.8, size = 1.8) +
-    facet_wrap(~diagnosis_group2) +
+    facet_wrap(~egfr_group) +
     scale_fill_d3() +
     scale_color_d3() +
     scale_x_discrete(labels = c("LSD" = "Low-salt", "HSD" = "High-salt")) +
@@ -272,27 +316,27 @@ ggsave(p_shannon, filename = "results/microbiome/betadiversity/shannon_diversity
        width = 8, height = 5)
 
 # Shannon per subgroup LMM
-fit_shan_h <- lmer(shannon ~ visit + (1 | participant_id),
-                   data = df_shan %>% filter(diagnosis_group2 == "Healthy"))
-fit_shan_c <- lmer(shannon ~ visit + (1 | participant_id),
-                   data = df_shan %>% filter(diagnosis_group2 == "CKD/DKD"))
+fit_shan_ge60 <- lmer(shannon ~ visit + (1 | participant_id),
+                   data = df_shan %>% filter(egfr_group == "≥60 ml/min"))
+fit_shan_lt60 <- lmer(shannon ~ visit + (1 | participant_id),
+                   data = df_shan %>% filter(egfr_group == "<60 ml/min"))
 
 shan_summary <- tibble(
-    group   = c("All", "Healthy", "CKD/DKD"),
+    group   = c("All", "eGFR ≥60 ml/min", "eGFR <60 ml/min"),
     mean_lsd = c(
         mean(df_shan$shannon[df_shan$visit == "LSD"]),
-        mean(df_shan$shannon[df_shan$visit == "LSD" & df_shan$diagnosis_group2 == "Healthy"]),
-        mean(df_shan$shannon[df_shan$visit == "LSD" & df_shan$diagnosis_group2 == "CKD/DKD"])
+        mean(df_shan$shannon[df_shan$visit == "LSD" & df_shan$egfr_group == "≥60 ml/min"]),
+        mean(df_shan$shannon[df_shan$visit == "LSD" & df_shan$egfr_group == "<60 ml/min"])
     ),
     mean_hsd = c(
         mean(df_shan$shannon[df_shan$visit == "HSD"]),
-        mean(df_shan$shannon[df_shan$visit == "HSD" & df_shan$diagnosis_group2 == "Healthy"]),
-        mean(df_shan$shannon[df_shan$visit == "HSD" & df_shan$diagnosis_group2 == "CKD/DKD"])
+        mean(df_shan$shannon[df_shan$visit == "HSD" & df_shan$egfr_group == "≥60 ml/min"]),
+        mean(df_shan$shannon[df_shan$visit == "HSD" & df_shan$egfr_group == "<60 ml/min"])
     ),
     p_lmm = c(
         summary(fit_shan)$coefficients[2, 5],
-        summary(fit_shan_h)$coefficients[2, 5],
-        summary(fit_shan_c)$coefficients[2, 5]
+        summary(fit_shan_ge60)$coefficients[2, 5],
+        summary(fit_shan_lt60)$coefficients[2, 5]
     )
 ) %>%
     mutate(across(where(is.numeric), ~ round(.x, 4)))
@@ -334,7 +378,7 @@ delta_bray <- data_long %>%
         meta %>%
             filter(str_detect(sample_id, "_HSD$")) %>%
             mutate(sample_prefix = str_remove(sample_id, "_HSD$")) %>%
-            select(participant_id, sample_prefix, diagnosis_group2),
+            select(participant_id, sample_prefix, egfr_group),
         by = "sample_prefix"
     )
 
@@ -344,18 +388,18 @@ write.csv2(delta_bray, "results/microbiome/betadiversity/braydistance_delta.csv"
 
 cat(sprintf("\nDelta Bray-Curtis — n = %d participants\n", nrow(delta_bray)))
 print(delta_bray %>%
-    group_by(diagnosis_group2) %>%
+    group_by(egfr_group) %>%
     summarise(n = n(), mean = round(mean(distance), 3), sd = round(sd(distance), 3),
               .groups = "drop"))
 
-# Compare delta Bray-Curtis between Healthy and CKD/DKD (Wilcoxon)
-wt <- wilcox.test(distance ~ diagnosis_group2, data = delta_bray)
-cat(sprintf("Wilcoxon test Healthy vs CKD/DKD: p = %s\n", fmt_p(wt$p.value)))
+# Compare delta Bray-Curtis between eGFR ≥60 and <60 ml/min (Wilcoxon)
+wt <- wilcox.test(distance ~ egfr_group, data = delta_bray)
+cat(sprintf("Wilcoxon test eGFR ≥60 vs <60 ml/min: p = %s\n", fmt_p(wt$p.value)))
 
 (p_delta_bray <- ggplot(delta_bray,
-                         aes(x = diagnosis_group2, y = distance, fill = diagnosis_group2)) +
+                         aes(x = egfr_group, y = distance, fill = egfr_group)) +
     geom_boxplot(outlier.shape = NA, alpha = 0.5, width = 0.5, color = "grey30") +
-    geom_jitter(aes(color = diagnosis_group2), width = 0.15, size = 2.2, alpha = 0.75) +
+    geom_jitter(aes(color = egfr_group), width = 0.15, size = 2.2, alpha = 0.75) +
     scale_fill_d3() +
     scale_color_d3() +
     annotate("text", x = 1.5, y = max(delta_bray$distance) * 1.05,
@@ -490,7 +534,7 @@ make_cor_plot <- function(df, y_col, y_lab, title) {
                    linewidth = 0.4, linetype = "dashed") +
         geom_smooth(method = "lm", se = TRUE, color = "grey50",
                     linewidth = 0.7, alpha = 0.15, fill = "grey80") +
-        geom_point(aes(color = diagnosis_group2), size = 2.5, alpha = 0.85) +
+        geom_point(aes(color = egfr_group), size = 2.5, alpha = 0.85) +
         scale_color_d3() +
         annotate("text", x = Inf, y = Inf, hjust = 1.1, vjust = 1.5,
                  label = lbl, size = 3.3, colour = "grey30") +
