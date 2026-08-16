@@ -6,6 +6,10 @@
 # here means concatenating both studies' bin tables (long format, tagged by
 # study), not per-participant statistics.
 #
+# Descriptive gene-panel profiling only. Depth response, meta-analysis taxon
+# matching, and the gene/class heatmaps built from that matching are in
+# scripts/3_saltbeam/4b_saltgenes_metaanalysis_depth.R.
+#
 # Section 1: Gene prevalence across assemblies (overall + by study)
 # Section 2: Gene co-occurrence within assemblies (Jaccard), pooled and
 #            stratified by phylum
@@ -60,8 +64,8 @@ read_gene_assembly <- function(path, study_name) {
         mutate(study = study_name)
 }
 
-genes_salt <- read_gene_assembly("data/SALT/annotate_gene_counts_new.tsv", "SALT3")
-genes_beam <- read_gene_assembly("data/BEAM/annotate_gene_counts_new.tsv", "BEAM")
+genes_salt <- read_gene_assembly("data/SALT/260816_annotate_gene_counts.tsv", "SALT3")
+genes_beam <- read_gene_assembly("data/BEAM/260816_annotate_gene_counts.tsv", "BEAM")
 
 df_long <- bind_rows(genes_salt, genes_beam) %>%
     mutate(present = value > 0)
@@ -85,7 +89,7 @@ read_taxonomy <- function(path, study_name) {
         mutate(across(all_of(tax_ranks), ~ na_if(str_remove(.x, "^[a-z]__"), "")))
 }
 
-tax_salt <- read_taxonomy("data/SALT/gtdbtk_summary.tsv", "SALT3")
+tax_salt <- read_taxonomy("data/SALT/gtdbtk_dastool_bins.bac120.summary.tsv", "SALT3")
 tax_beam <- read_taxonomy("data/BEAM/gtdbtk_summary.tsv", "BEAM")
 taxonomy <- bind_rows(tax_salt, tax_beam)
 
@@ -348,6 +352,9 @@ cat("Saved: gene_by_species.pdf\n")
 # stay in the core set. Including galE/murB would make almost every taxon
 # trivially count as a "carrier", masking taxa that actually lack dedicated
 # osmoadaptation genes.
+#
+# core_genes and the gene_class_map functional-class grouping defined below are
+# reused (redefined identically) in 4b_saltgenes_metaanalysis_depth.R.
 
 core_genes <- setdiff(gene_cols, c("galE", "murB"))
 
@@ -386,3 +393,4 @@ cat(sprintf("  Species: %d / %d have no core salt gene in any of their assemblie
 cat("Saved: genera_without_salt_genes.csv, species_without_salt_genes.csv\n")
 
 message("\nDone. All outputs written to ", out_dir, "/")
+message("Continue with scripts/3_saltbeam/4b_saltgenes_metaanalysis_depth.R for depth response and meta-analysis taxon matching.")
