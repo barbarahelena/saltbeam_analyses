@@ -5,11 +5,16 @@
 #   "low"  = SALT-3 LSD  | BEAM V2 (baseline)
 #   "high" = SALT-3 HSD  | BEAM V4 (4 weeks intervention)
 #
-# One-stage pooled LMM per osmoadaptation gene —
-#   y ~ salt_condition + study + (1|participant_id), log10-transformed
-#   gene abundance (profile_gene_counts.tsv: gene x sample, RPKM-like).
-#   Genes with near-zero detection pooled across studies are dropped before
-#   testing. FDR applied once across all tested genes.
+# Per osmoadaptation gene, log10-transformed gene abundance
+# (profile_gene_counts.tsv: gene x sample, RPKM-like). Genes with near-zero
+# detection pooled across both studies are dropped before testing (same
+# gene set used in all three analyses below, for comparability). FDR applied
+# once per analysis, across all tested genes.
+#
+# Run in three stages, same convention as 1a_linda_metaanalysis.R:
+#   1. SALT-3 only  — y ~ salt_condition + (1|participant_id)  -> results/microbiome/saltgenes
+#   2. BEAM only    — y ~ salt_condition + (1|participant_id)  -> results/microbiome/saltgenes_beam
+#   3. Pooled       — y ~ salt_condition + study + (1|participant_id) -> results/microbiome/combined
 
 library(tidyverse)
 library(ggthemes)
@@ -55,7 +60,9 @@ fmt_p <- function(p) {
 
 cond_colors <- c("low" = "#1F77B4FF", "high" = "#FF7F0EFF")
 
-dir.create("results/microbiome/combined", recursive = TRUE, showWarnings = FALSE)
+dir.create("results/microbiome/saltgenes",      recursive = TRUE, showWarnings = FALSE)
+dir.create("results/microbiome/saltgenes_beam", recursive = TRUE, showWarnings = FALSE)
+dir.create("results/microbiome/combined",       recursive = TRUE, showWarnings = FALSE)
 
 # ══════════════════════════════════════════════════════════════════════════════
 # DATA LOADING
@@ -126,6 +133,8 @@ print(table(meta$study, meta$salt_condition))
 # ── Gene prevalence filter — pooled across both studies ───────────────────────
 # Drops genes that are essentially never detected pooled across studies
 # (e.g. ectA, ectC), which would otherwise fail to converge or carry no signal.
+# Applied once, pooled, so SALT-3-only, BEAM-only and pooled analyses all test
+# the same gene set and stay directly comparable.
 detect_thr <- 0.10
 gene_prev <- vapply(gene_cols_all, function(g)
     sum(mat[[g]] > 0, na.rm = TRUE) / nrow(mat), numeric(1))
@@ -135,23 +144,38 @@ cat(sprintf("\nGenes passing detection filter (>=%.0f%% of pooled samples): %d /
             detect_thr * 100, length(gene_keep), length(gene_cols_all)))
 cat("Dropped: ", paste(setdiff(gene_cols_all, gene_keep), collapse = ", "), "\n")
 
-# ══════════════════════════════════════════════════════════════════════════════
-# POOLED LMM PER GENE
-# ══════════════════════════════════════════════════════════════════════════════
-
 # ── log10-transform ─────────────────────────────────────────────────────────
-log_pseudo <- 0.01
-log_mat <- log10(as.matrix(mat[meta$sample_id, gene_keep]) + log_pseudo)
+# Per-gene pseudocount: half that gene's own smallest observed non-zero
+# RPKM, rather than one constant shared across genes of very different
+# typical abundance.
+gene_mat <- as.matrix(mat[meta$sample_id, gene_keep])
+log_pseudo <- apply(gene_mat, 2, function(x) {
+    nz <- x[x > 0]
+    if (length(nz)) min(nz) / 2 else NA_real_
+})
+log_pseudo[is.na(log_pseudo)] <- min(log_pseudo, na.rm = TRUE)
+
+log_mat <- log10(sweep(gene_mat, 2, log_pseudo, "+"))
 mat_log <- as_tibble(log_mat, rownames = "sample_id")
 
 df_log <- meta %>% left_join(mat_log, by = "sample_id")
 
-fit_pooled_lmm <- function(df, gene) {
+# ══════════════════════════════════════════════════════════════════════════════
+# LMM + PLOT HELPERS — shared by the per-study and pooled analyses below
+# ══════════════════════════════════════════════════════════════════════════════
+
+# include_study = FALSE drops the study covariate (used for the per-study
+# analyses, where it would be inestimable — only one study is present).
+fit_gene_lmm <- function(df, gene, include_study) {
     p_col <- "Pr(>|t|)"
     df$y  <- df[[gene]]
+    form <- if (include_study) {
+        y ~ salt_condition + study + (1 | participant_id)
+    } else {
+        y ~ salt_condition + (1 | participant_id)
+    }
     fit <- tryCatch(
-        suppressWarnings(lmer(y ~ salt_condition + study + (1 | participant_id),
-                              data = df, REML = FALSE)),
+        suppressWarnings(lmer(form, data = df, REML = FALSE)),
         error = function(e) NULL
     )
     if (is.null(fit)) return(NULL)
@@ -169,26 +193,7 @@ fit_pooled_lmm <- function(df, gene) {
     )
 }
 
-cat("\nRunning pooled LMMs...\n")
-res_all <- bind_rows(lapply(gene_keep, function(g) fit_pooled_lmm(df_log, g)))
-if (nrow(res_all) > 0) {
-    res_all <- res_all %>%
-        mutate(qval = p.adjust(pval, method = "fdr"),
-               sig  = case_when(pval < 0.001 ~ "***", pval < 0.01 ~ "**",
-                                pval < 0.05 ~ "*", TRUE ~ "")) %>%
-        arrange(pval)
-}
-
-cat(sprintf("Modelled genes: %d / %d (rest failed to converge)\n",
-            nrow(res_all), length(gene_keep)))
-cat(sprintf("Significant (p < 0.05): %d | (q < 0.05): %d\n",
-            sum(res_all$pval < 0.05, na.rm = TRUE), sum(res_all$qval < 0.05, na.rm = TRUE)))
-
-write.csv2(res_all, "results/microbiome/combined/saltgenes_lmm_results.csv",
-           row.names = FALSE)
-
-# ── Plot helpers ───────────────────────────────────────────────────────────────
-make_plot_combined <- function(gene, df, pval, qval) {
+make_plot_combined <- function(gene, df, pval, qval, label) {
     df$y    <- df[[gene]]
     df_plot <- df %>% filter(!is.na(y))
 
@@ -209,7 +214,7 @@ make_plot_combined <- function(gene, df, pval, qval) {
         scale_shape_manual(values = c("SALT3" = 16, "BEAM" = 17), name = "Study") +
         labs(
             title    = gene,
-            subtitle = sprintf("Pooled: p = %s | q = %s", fmt_p(pval), fmt_p(qval)),
+            subtitle = sprintf("%s: p = %s", label, fmt_p(pval)),
             x        = "",
             y        = "log10 gene abundance"
         ) +
@@ -229,23 +234,66 @@ arrange_and_save <- function(plist, filename) {
     invisible(pl)
 }
 
-plot_group <- function(res_sub, df_sub, filename) {
+plot_group <- function(res_sub, df_sub, filename, label) {
     if (nrow(res_sub) == 0) {
         message("  No genes — skipping ", basename(filename))
         return(invisible(NULL))
     }
     plist <- lapply(seq_len(nrow(res_sub)), function(i)
-        make_plot_combined(res_sub$gene[i], df_sub, res_sub$pval[i], res_sub$qval[i]))
+        make_plot_combined(res_sub$gene[i], df_sub, res_sub$pval[i], res_sub$qval[i], label))
     arrange_and_save(plist, filename)
     message(sprintf("  Saved %d plots — %s", nrow(res_sub), basename(filename)))
 }
 
-# ── Plots: pooled high vs low, split by direction of the pooled effect ────────
-hi_up   <- res_all %>% filter(pval < 0.05, estimate > 0) %>% arrange(pval)
-hi_down <- res_all %>% filter(pval < 0.05, estimate < 0) %>% arrange(pval)
-cat(sprintf("\nHigh vs low (pooled) — increased: %d, decreased: %d\n",
-            nrow(hi_up), nrow(hi_down)))
-plot_group(hi_up,   df_log, "results/microbiome/combined/saltgenes_lmm_plots_increased.pdf")
-plot_group(hi_down, df_log, "results/microbiome/combined/saltgenes_lmm_plots_decreased.pdf")
+# Runs the LMM per gene, FDR-corrects, writes the results CSV, and saves
+# increased/decreased plot panels — used for SALT-3 alone, BEAM alone, and
+# the pooled model below.
+run_gene_lmm_analysis <- function(df, out_dir, label, include_study) {
+    cat(sprintf("\n[%s] Running LMMs (%d participants)...\n", label, n_distinct(df$participant_id)))
+    res <- bind_rows(lapply(gene_keep, function(g) fit_gene_lmm(df, g, include_study)))
+    if (nrow(res) > 0) {
+        res <- res %>%
+            mutate(qval = p.adjust(pval, method = "fdr"),
+                   sig  = case_when(pval < 0.001 ~ "***", pval < 0.01 ~ "**",
+                                    pval < 0.05 ~ "*", TRUE ~ "")) %>%
+            arrange(pval)
+    }
+    cat(sprintf("[%s] Modelled genes: %d / %d (rest failed to converge)\n",
+                label, nrow(res), length(gene_keep)))
+    cat(sprintf("[%s] Significant (p < 0.05): %d | (q < 0.05): %d\n",
+                label, sum(res$pval < 0.05, na.rm = TRUE), sum(res$qval < 0.05, na.rm = TRUE)))
 
-message("\nDone. All outputs written to results/microbiome/combined/")
+    write.csv2(res, file.path(out_dir, "saltgenes_lmm_results.csv"), row.names = FALSE)
+
+    hi_up   <- res %>% filter(pval < 0.05, estimate > 0) %>% arrange(pval)
+    hi_down <- res %>% filter(pval < 0.05, estimate < 0) %>% arrange(pval)
+    cat(sprintf("[%s] High vs low — increased: %d, decreased: %d\n", label, nrow(hi_up), nrow(hi_down)))
+    plot_group(hi_up,   df, file.path(out_dir, "saltgenes_lmm_plots_increased.pdf"), label)
+    plot_group(hi_down, df, file.path(out_dir, "saltgenes_lmm_plots_decreased.pdf"), label)
+
+    invisible(res)
+}
+
+# ══════════════════════════════════════════════════════════════════════════════
+# STAGE 1-2: PER-STUDY LMMs — SALT-3 alone, then BEAM alone
+# ══════════════════════════════════════════════════════════════════════════════
+
+res_salt3 <- run_gene_lmm_analysis(
+    df_log %>% filter(study == "SALT3"),
+    "results/microbiome/saltgenes", "SALT-3", include_study = FALSE
+)
+
+res_beam <- run_gene_lmm_analysis(
+    df_log %>% filter(study == "BEAM"),
+    "results/microbiome/saltgenes_beam", "BEAM", include_study = FALSE
+)
+
+# ══════════════════════════════════════════════════════════════════════════════
+# STAGE 3: POOLED LMM PER GENE
+# ══════════════════════════════════════════════════════════════════════════════
+
+res_all <- run_gene_lmm_analysis(
+    df_log, "results/microbiome/combined", "Pooled", include_study = TRUE
+)
+
+message("\nDone. Per-study outputs written to results/microbiome/saltgenes(_beam)/, pooled outputs to results/microbiome/combined/")
