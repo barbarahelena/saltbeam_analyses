@@ -26,6 +26,12 @@ scr <- demo %>%
       filter(visit == "screening") %>%
       select(participant_id, mean_sys_bp, mean_dia_bp, mean_bpm),
     by = "participant_id"
+  ) %>%
+  mutate(
+    egfr_group = case_when(
+      eGFR >= 60 ~ "≥60 ml/min",
+      eGFR <  60 ~ "<60 ml/min"
+    ) %>% factor(levels = c("≥60 ml/min", "<60 ml/min"))
   )
 
 # ── Variable lists ────────────────────────────────────────────────────────────
@@ -69,6 +75,22 @@ t1 <- scr %>%
 
 t1 <- t1 %>% mutate(across(everything(), \(x) trimws(x, "both")))
 write.csv2(t1, "results/tables/tableone_SALT3_by_diagnosis.csv")
+
+# ── Table 1: stratified by eGFR group (≥60 vs <60 ml/min) ────────────────────
+t1_egfr <- scr %>%
+  select(all_of(c(table1_vars, "egfr_group"))) %>%
+  CreateTableOne(
+    data       = .,
+    vars       = table1_vars,
+    factorVars = cat_vars,
+    strata     = "egfr_group",
+    test       = TRUE
+  ) %>%
+  print(nonnormal = nonnormal_vars, missing = TRUE) %>%
+  as.data.frame()
+
+t1_egfr <- t1_egfr %>% mutate(across(everything(), \(x) trimws(x, "both")))
+write.csv2(t1_egfr, "results/tables/tableone_SALT3_by_egfr.csv")
 
 # ── Table 1: overall (no stratification) ─────────────────────────────────────
 t1_overall <- scr %>%
@@ -142,5 +164,22 @@ t1_mb_dx <- scr_mb %>%
 
 t1_mb_dx <- t1_mb_dx %>% mutate(across(everything(), \(x) trimws(x, "both")))
 write.csv2(t1_mb_dx, "results/tables/tableone_SALT3_microbiome_by_diagnosis.csv")
+
+# ── Microbiome table: stratified by eGFR group ────────────────────────────────
+# Note: <60 ml/min n=6 — cell sizes too small for reliable testing; test=FALSE
+t1_mb_egfr <- scr_mb %>%
+  select(all_of(c(table1_vars, "egfr_group"))) %>%
+  CreateTableOne(
+    data       = .,
+    vars       = table1_vars,
+    factorVars = cat_vars,
+    strata     = "egfr_group",
+    test       = FALSE
+  ) %>%
+  print(nonnormal = nonnormal_vars, missing = TRUE) %>%
+  as.data.frame()
+
+t1_mb_egfr <- t1_mb_egfr %>% mutate(across(everything(), \(x) trimws(x, "both")))
+write.csv2(t1_mb_egfr, "results/tables/tableone_SALT3_microbiome_by_egfr.csv")
 
 message("Microbiome tables written to results/tables/")
