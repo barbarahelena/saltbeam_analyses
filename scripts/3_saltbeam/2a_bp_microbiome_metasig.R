@@ -5,22 +5,24 @@
 # Question: among the species with pval < 0.05 in the PRIMARY two-stage
 # meta-analysis (scripts/3_saltbeam/1a_linda_metaanalysis.R), does baseline
 # abundance correlate with the within-participant BP change on the high-salt
-# vs. low-salt diet — assessed separately per study (facets), not pooled?
+# vs. low-salt diet — assessed separately per study (facets), and on the two
+# studies pooled together?
 #
 # Design: one row per participant (wide format)
 #   outcome    = delta_BP  = BP_high − BP_low
-#   predictor  = log10(species at low-salt baseline + 0.01)
+#   predictor  = log10(species at low-salt baseline + pseudocount), the
+#                pseudocount being half that species' own smallest observed
+#                non-zero abundance
 #   statistic  = Spearman correlation (x, delta_BP), computed independently
-#                within SALT-3 and within BEAM (no covariate adjustment,
-#                no pooling — that's what the meta-analysis step already did
-#                for the abundance side)
+#                within SALT-3, within BEAM, and on both combined ("Pooled",
+#                no covariate adjustment in any case)
 #
 # SALT-3 Healthy: low = LSD, high = HSD
 # BEAM Placebo:   low = V2,  high = V4
 #
-# BP outcomes: office SBP, DBP, MAP; 24h ABPM SBP, DBP; PWV (SALT-3 only)
-# FDR (BH) is applied within each BP outcome x study combination, across the
-# meta-analysis-significant species tested.
+# BP outcomes: office SBP, DBP, MAP; 24h ABPM SBP, DBP, MAP; PWV (SALT-3 only)
+# FDR (BH) is applied within each BP outcome x study (incl. Pooled) combination,
+# across the meta-analysis-significant species tested.
 
 library(tidyverse)
 library(ggthemes)
@@ -29,12 +31,19 @@ library(ggsci)
 library(ComplexHeatmap)
 library(circlize)
 
-log_pseudo <- 0.01
-
-# log10(relative abundance + pseudocount), per species independently.
+# log10(relative abundance + pseudocount), per species independently. The
+# pseudocount itself is per-species too: half that species' own smallest
+# observed non-zero abundance, rather than one constant shared across
+# species of very different typical abundance.
 log_transform_wide <- function(wide_df, id_col) {
     species_cols <- setdiff(names(wide_df), id_col)
-    log_mat <- log10(as.matrix(wide_df[, species_cols]) + log_pseudo)
+    species_mat  <- as.matrix(wide_df[, species_cols])
+    log_pseudo <- apply(species_mat, 2, function(x) {
+        nz <- x[x > 0]
+        if (length(nz)) min(nz) / 2 else NA_real_
+    })
+    log_pseudo[is.na(log_pseudo)] <- min(log_pseudo, na.rm = TRUE)
+    log_mat <- log10(sweep(species_mat, 2, log_pseudo, "+"))
     bind_cols(wide_df[id_col], as_tibble(log_mat))
 }
 
@@ -100,14 +109,15 @@ demo_salt <- readRDS("data/processed_data/SALT3_long_demographics.rds") %>%
 bp_salt_wide <- readRDS("data/processed_data/SALT3_long_bp.rds") %>%
     filter(visit %in% c("LSD", "HSD")) %>%
     select(participant_id, visit,
-           sys_bp  = mean_sys_bp,
-           dia_bp  = mean_dia_bp,
+           sys_bp   = mean_sys_bp,
+           dia_bp   = mean_dia_bp,
            MAP,
            abpm_sys = mean_24h_sys_ABPM,
            abpm_dia = mean_24h_dia_ABPM,
            PWV) %>%
+    mutate(abpm_map = (abpm_sys + 2 * abpm_dia) / 3) %>%
     pivot_wider(names_from = visit,
-                values_from = c(sys_bp, dia_bp, MAP, abpm_sys, abpm_dia, PWV)) %>%
+                values_from = c(sys_bp, dia_bp, MAP, abpm_sys, abpm_dia, abpm_map, PWV)) %>%
     transmute(
         participant_id,
         delta_sys_bp   = sys_bp_HSD   - sys_bp_LSD,
@@ -115,6 +125,7 @@ bp_salt_wide <- readRDS("data/processed_data/SALT3_long_bp.rds") %>%
         delta_MAP      = MAP_HSD      - MAP_LSD,
         delta_abpm_sys = abpm_sys_HSD - abpm_sys_LSD,
         delta_abpm_dia = abpm_dia_HSD - abpm_dia_LSD,
+        delta_abpm_map = abpm_map_HSD - abpm_map_LSD,
         delta_PWV      = PWV_HSD      - PWV_LSD
     )
 
@@ -170,12 +181,14 @@ bp_abpm_beam <- readRDS("data/BEAM/abpm_total.RDS") %>%
     rename(participant_id = ID) %>%
     select(participant_id, visit,
            abpm_sys = Total_systolic_Mean,
-           abpm_dia = Total_diastolic_Mean) %>%
-    pivot_wider(names_from = visit, values_from = c(abpm_sys, abpm_dia)) %>%
+           abpm_dia = Total_diastolic_Mean,
+           abpm_map = Total_MAP_Mean) %>%
+    pivot_wider(names_from = visit, values_from = c(abpm_sys, abpm_dia, abpm_map)) %>%
     transmute(
         participant_id,
         delta_abpm_sys = abpm_sys_V4 - abpm_sys_V2,
-        delta_abpm_dia = abpm_dia_V4 - abpm_dia_V2
+        delta_abpm_dia = abpm_dia_V4 - abpm_dia_V2,
+        delta_abpm_map = abpm_map_V4 - abpm_map_V2
     )
 
 bp_beam_wide <- bp_office_beam %>%
@@ -210,7 +223,7 @@ cat(sprintf("BEAM Placebo   — %d participants\n", nrow(beam_wide)))
 # ══════════════════════════════════════════════════════════════════════════════
 
 delta_cols <- c("delta_sys_bp", "delta_dia_bp", "delta_MAP",
-                "delta_abpm_sys", "delta_abpm_dia", "delta_PWV")
+                "delta_abpm_sys", "delta_abpm_dia", "delta_abpm_map", "delta_PWV")
 meta_cols  <- c("participant_id", "study", "Age", "sex")
 
 species_avail <- intersect(species_sig, intersect(names(mp_salt), names(mp_beam)))
@@ -230,11 +243,18 @@ df_log <- bind_rows(
 
 cat(sprintf("Combined — %d participants total\n", nrow(df_log)))
 
+# Add a "Pooled" stratum — same participants, both studies combined and
+# treated as one group — alongside the per-study rows, so the correlation
+# loop below produces per-study AND pooled results in one pass.
+df_log <- bind_rows(df_log, df_log %>% mutate(study = "Pooled")) %>%
+    mutate(study = factor(study, levels = c("SALT-3", "BEAM", "Pooled")))
+
 # ══════════════════════════════════════════════════════════════════════════════
-# SECTION 5 — PER-STUDY SPEARMAN CORRELATIONS
+# SECTION 5 — SPEARMAN CORRELATIONS, PER STUDY AND POOLED
 # ══════════════════════════════════════════════════════════════════════════════
 # x = log10 baseline abundance, y = delta BP; correlated independently within
-# each study (no pooling, no covariate adjustment).
+# each study and, separately, on the pooled SALT-3 + BEAM sample (no
+# covariate adjustment in any case).
 
 bp_outcomes <- list(
     delta_sys_bp   = "ΔSBP (office, mmHg)",
@@ -242,6 +262,7 @@ bp_outcomes <- list(
     delta_MAP      = "ΔMAP (office, mmHg)",
     delta_abpm_sys = "Δ24h SBP (ABPM, mmHg)",
     delta_abpm_dia = "Δ24h DBP (ABPM, mmHg)",
+    delta_abpm_map = "Δ24h MAP (ABPM, mmHg)",
     delta_PWV      = "ΔPWV (m/s)"
 )
 
@@ -316,7 +337,7 @@ make_scatter_facet <- function(df, sp, taxname, bp_var, bp_label, stats_df) {
 
     labels <- stats_df %>%
         filter(species == sp, bp_outcome == bp_var) %>%
-        mutate(label = sprintf("rho = %.2f\np = %s\nq = %s", rho, fmt_p(pval), fmt_p(qval)))
+        mutate(label = sprintf("rho = %.2f\np = %s", rho, fmt_p(pval)))
 
     ggplot(d, aes(x = x, y = y)) +
         geom_hline(yintercept = 0, linetype = "dashed", colour = "grey60") +
@@ -367,64 +388,85 @@ for (bp_var in names(all_results)) {
 }
 
 # ══════════════════════════════════════════════════════════════════════════════
-# SECTION 7 — HEATMAP, SALT-3 ONLY (ComplexHeatmap)
+# SECTION 7 — HEATMAPS, PER STUDY (ComplexHeatmap)
 # ══════════════════════════════════════════════════════════════════════════════
 # rows = meta-analysis-significant species (ordered by meta-analysis pval),
-# columns = BP outcome, fill = Spearman rho within SALT-3, "*" = pval < 0.05
+# columns = BP outcome, fill = Spearman rho within the study, "*" = pval < 0.05
 # (nominal, not FDR-corrected — this is a screening view over a small set of
 # species already pre-filtered on the meta-analysis).
 
-res_salt3 <- res_combined %>% filter(study == "SALT-3")
-
 sp_order_ht <- meta_sig %>% filter(species %in% species_avail) %>% pull(species)
+col_fun     <- colorRamp2(c(-1, 0, 1), c("#2166AC", "white", "#B2182B"))
+
+build_bp_heatmap <- function(res_study, outcomes, filename, title, width) {
+    outcomes_ht <- outcomes[outcomes %in% unique(res_study$bp_outcome)]
+
+    rho_mat <- res_study %>%
+        select(species, bp_outcome, rho) %>%
+        pivot_wider(names_from = bp_outcome, values_from = rho) %>%
+        column_to_rownames("species") %>%
+        as.matrix()
+    rho_mat <- rho_mat[sp_order_ht, outcomes_ht, drop = FALSE]
+
+    pval_mat <- res_study %>%
+        select(species, bp_outcome, pval) %>%
+        pivot_wider(names_from = bp_outcome, values_from = pval) %>%
+        column_to_rownames("species") %>%
+        as.matrix()
+    pval_mat <- pval_mat[sp_order_ht, outcomes_ht, drop = FALSE]
+
+    rownames(rho_mat) <- tax_lookup[rownames(rho_mat)]
+    colnames(rho_mat) <- unlist(bp_outcomes[colnames(rho_mat)])
+
+    ht <- Heatmap(
+        rho_mat,
+        name              = "Spearman\nrho",
+        col               = col_fun,
+        na_col            = "grey90",
+        cluster_rows      = FALSE,
+        cluster_columns   = FALSE,
+        row_names_side    = "left",
+        row_names_gp      = gpar(fontface = "italic", fontsize = 9),
+        column_names_gp   = gpar(fontsize = 9),
+        column_names_rot  = 45,
+        rect_gp           = gpar(col = "white", lwd = 1),
+        cell_fun = function(j, i, x, y, width, height, fill) {
+            p <- pval_mat[i, j]
+            if (!is.na(p) && p < 0.05) {
+                grid.text("*", x, y, gp = gpar(fontsize = 14, fontface = "bold"))
+            }
+        },
+        column_title = title,
+        heatmap_legend_param = list(at = c(-1, -0.5, 0, 0.5, 1))
+    )
+
+    cairo_pdf(sprintf("results/microbiome/bp_microbiome_metasig/%s.pdf", filename),
+              width = width, height = 6.5)
+    draw(ht, padding = unit(c(10, 10, 10, 10), "mm"))
+    dev.off()
+    cat(sprintf("\nSaved %s.pdf\n", filename))
+}
+
+heatmap_outcomes <- c("delta_sys_bp", "delta_dia_bp", "delta_MAP",
+                      "delta_abpm_sys", "delta_abpm_dia", "delta_abpm_map")
 office_outcomes <- c("delta_sys_bp", "delta_dia_bp", "delta_MAP")
-outcomes_ht <- office_outcomes[office_outcomes %in% unique(res_salt3$bp_outcome)]
 
-rho_mat <- res_salt3 %>%
-    select(species, bp_outcome, rho) %>%
-    pivot_wider(names_from = bp_outcome, values_from = rho) %>%
-    column_to_rownames("species") %>%
-    as.matrix()
-rho_mat <- rho_mat[sp_order_ht, outcomes_ht, drop = FALSE]
+res_salt3 <- res_combined %>% filter(study == "SALT-3")
+build_bp_heatmap(res_salt3, heatmap_outcomes, "heatmap_salt3_spearman",
+                 "Baseline abundance vs. ΔBP (SALT-3)", width = 12)
+build_bp_heatmap(res_salt3, office_outcomes, "heatmap_salt3_spearman_office",
+                 "Baseline abundance vs. Δoffice BP (SALT-3)", width = 6.5)
 
-pval_mat <- res_salt3 %>%
-    select(species, bp_outcome, pval) %>%
-    pivot_wider(names_from = bp_outcome, values_from = pval) %>%
-    column_to_rownames("species") %>%
-    as.matrix()
-pval_mat <- pval_mat[sp_order_ht, outcomes_ht, drop = FALSE]
+res_beam <- res_combined %>% filter(study == "BEAM")
+build_bp_heatmap(res_beam, heatmap_outcomes, "heatmap_beam_spearman",
+                 "Baseline abundance vs. ΔBP (BEAM)", width = 12)
+build_bp_heatmap(res_beam, office_outcomes, "heatmap_beam_spearman_office",
+                 "Baseline abundance vs. Δoffice BP (BEAM)", width = 6.5)
 
-rownames(rho_mat) <- tax_lookup[rownames(rho_mat)]
-colnames(rho_mat) <- unlist(bp_outcomes[colnames(rho_mat)])
-
-col_fun <- colorRamp2(c(-1, 0, 1), c("#2166AC", "white", "#B2182B"))
-
-ht <- Heatmap(
-    rho_mat,
-    name              = "Spearman\nrho",
-    col               = col_fun,
-    na_col            = "grey90",
-    cluster_rows      = FALSE,
-    cluster_columns   = FALSE,
-    row_names_side    = "left",
-    row_names_gp      = gpar(fontface = "italic", fontsize = 9),
-    column_names_gp   = gpar(fontsize = 9),
-    column_names_rot  = 45,
-    rect_gp           = gpar(col = "white", lwd = 1),
-    cell_fun = function(j, i, x, y, width, height, fill) {
-        p <- pval_mat[i, j]
-        if (!is.na(p) && p < 0.05) {
-            grid.text("*", x, y, gp = gpar(fontsize = 14, fontface = "bold"))
-        }
-    },
-    column_title = "Baseline abundance vs. ΔBP (SALT-3) — * p < 0.05",
-    heatmap_legend_param = list(at = c(-1, -0.5, 0, 0.5, 1))
-)
-
-cairo_pdf("results/microbiome/bp_microbiome_metasig/heatmap_salt3_spearman.pdf",
-          width = 9, height = 6.5)
-draw(ht, padding = unit(c(15, 55, 15, 15), "mm"))
-dev.off()
-cat("\nSaved heatmap_salt3_spearman.pdf\n")
+res_pooled <- res_combined %>% filter(study == "Pooled")
+build_bp_heatmap(res_pooled, heatmap_outcomes, "heatmap_pooled_spearman",
+                 "Baseline abundance vs. ΔBP (Pooled)", width = 12)
+build_bp_heatmap(res_pooled, office_outcomes, "heatmap_pooled_spearman_office",
+                 "Baseline abundance vs. Δoffice BP (Pooled)", width = 6.5)
 
 message("\nDone. Results written to results/microbiome/bp_microbiome_metasig/")
