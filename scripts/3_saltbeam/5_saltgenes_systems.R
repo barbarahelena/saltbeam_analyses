@@ -102,7 +102,7 @@ read_taxonomy <- function(path, study_name) {
 }
 
 taxonomy <- bind_rows(
-    read_taxonomy("data/SALT/gtdbtk_summary.tsv", "SALT3"),
+    read_taxonomy("data/SALT/gtdbtk_dastool_bins.bac120.summary.tsv", "SALT3"),
     read_taxonomy("data/BEAM/gtdbtk_summary.tsv", "BEAM")
 )
 
