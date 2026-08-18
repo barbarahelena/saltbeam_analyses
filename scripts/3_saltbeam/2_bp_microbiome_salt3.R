@@ -6,7 +6,9 @@
 #
 # Design: one row per participant (wide format)
 #   outcome  = delta_BP  = BP_high − BP_low
-#   predictor = log10(species at low-salt baseline + 0.01)
+#   predictor = log10(species at low-salt baseline + pseudocount), the
+#               pseudocount being half that species' own smallest observed
+#               non-zero abundance
 #   model     = lm(delta_BP ~ x + Age + sex + study)
 #
 # SALT-3 Healthy: low = LSD, high = HSD
@@ -21,12 +23,19 @@ library(ggthemes)
 library(ggpubr)
 library(ggsci)
 
-log_pseudo <- 0.01
-
-# log10(relative abundance + pseudocount), per species independently.
+# log10(relative abundance + pseudocount), per species independently. The
+# pseudocount itself is per-species too: half that species' own smallest
+# observed non-zero abundance, rather than one constant shared across
+# species of very different typical abundance.
 log_transform_wide <- function(wide_df, id_col) {
     species_cols <- setdiff(names(wide_df), id_col)
-    log_mat <- log10(as.matrix(wide_df[, species_cols]) + log_pseudo)
+    species_mat  <- as.matrix(wide_df[, species_cols])
+    log_pseudo <- apply(species_mat, 2, function(x) {
+        nz <- x[x > 0]
+        if (length(nz)) min(nz) / 2 else NA_real_
+    })
+    log_pseudo[is.na(log_pseudo)] <- min(log_pseudo, na.rm = TRUE)
+    log_mat <- log10(sweep(species_mat, 2, log_pseudo, "+"))
     bind_cols(wide_df[id_col], as_tibble(log_mat))
 }
 
@@ -322,7 +331,7 @@ make_scatter <- function(df, sp, taxname, bp_var, bp_label, pval, qval) {
         scale_shape_manual(values = study_shapes, name = "Study") +
         labs(
             title    = taxname,
-            subtitle = sprintf("%s | p = %s, q = %s", bp_label, fmt_p(pval), fmt_p(qval)),
+            subtitle = sprintf("%s | p = %s", bp_label, fmt_p(pval)),
             x        = "log10 abundance (baseline)",
             y        = bp_label
         ) +

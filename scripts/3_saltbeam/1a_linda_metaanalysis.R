@@ -150,7 +150,7 @@ run_meta_analysis <- function(beam_file, salt3_file, out_csv, out_pdf_detail, ou
                    xlab = "log2 fold change (low -> high salt)",
                    header = "Study",
                    mlab = sprintf("Pooled (REML)  I² = %.0f%%", r$I2))
-            title(main = sprintf("%s  (p = %.4f, q = %.4f)", r$Tax, r$pval, r$qval),
+            title(main = sprintf("%s  (p = %.4f)", r$Tax, r$pval),
                   cex.main = 0.9)
         }
         dev.off()
@@ -268,9 +268,19 @@ meta_merged <- tibble(sample_id = mp_species_merged$sample_id) %>%
     )
 
 # CLR-transform (visualisation only), over the full composition incl. GGB bins
-clr_pseudo <- 0.01
 all_species_cols_merged <- setdiff(names(mp_species_merged), "sample_id")
-clr_log_mat_merged <- log2(as.matrix(mp_species_merged[, all_species_cols_merged]) + clr_pseudo)
+species_mat_merged <- as.matrix(mp_species_merged[, all_species_cols_merged])
+
+# Per-species pseudocount: half that species' own smallest observed non-zero
+# value, rather than one constant shared across species of very different
+# typical abundance.
+clr_pseudo <- apply(species_mat_merged, 2, function(x) {
+    nz <- x[x > 0]
+    if (length(nz)) min(nz) / 2 else NA_real_
+})
+clr_pseudo[is.na(clr_pseudo)] <- min(clr_pseudo, na.rm = TRUE)
+
+clr_log_mat_merged <- log2(sweep(species_mat_merged, 2, clr_pseudo, "+"))
 clr_mat_merged <- clr_log_mat_merged - rowMeans(clr_log_mat_merged)
 colnames(clr_mat_merged) <- all_species_cols_merged
 mp_species_clr_merged <- bind_cols(mp_species_merged["sample_id"], as_tibble(clr_mat_merged))
@@ -297,7 +307,7 @@ make_plot_meta_species <- function(sp, taxname, df, pval, qval) {
         scale_shape_manual(values = c("SALT3" = 16, "BEAM" = 17), name = "Study") +
         scale_x_discrete(labels = c("low" = "Low salt", "high" = "High salt")) +
         labs(title = taxname,
-             subtitle = sprintf("Meta-analysis: p = %s | q = %s", fmt_p(pval), fmt_p(qval)),
+             subtitle = sprintf("Meta-analysis: p = %s", fmt_p(pval)),
              x = "", y = "CLR abundance") +
         theme_Publication()
 }

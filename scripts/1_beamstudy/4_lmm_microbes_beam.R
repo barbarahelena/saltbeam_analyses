@@ -44,8 +44,7 @@ visit_labels <- c("V2" = "Baseline", "V4" = "Treatment\n(4w)", "V5" = "Washout\n
 
 fmt_pq <- function(p, q) {
     if (length(p) == 0 || is.na(p)) return("NA")
-    paste0("p=", formatC(p, digits = 3, format = "g"),
-           " q=", formatC(q, digits = 3, format = "g"))
+    paste0("p=", formatC(p, digits = 3, format = "g"))
 }
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -109,10 +108,19 @@ cat(sprintf("Species after prevalence filter: %d / %d\n",
 # Centered log-ratio, computed over the full composition (all species, incl.
 # unclassified GGB bins) so the per-sample geometric mean reflects the true
 # simplex, not just the subset of species later tested.
-clr_pseudo       <- 0.01
 all_species_cols <- setdiff(names(mp_species), "sample_id")
+species_mat      <- as.matrix(mp_species[, all_species_cols])
 
-clr_log_mat <- log2(as.matrix(mp_species[, all_species_cols]) + clr_pseudo)
+# Per-species pseudocount: half that species' own smallest observed non-zero
+# value, rather than one constant shared across species of very different
+# typical abundance.
+clr_pseudo <- apply(species_mat, 2, function(x) {
+    nz <- x[x > 0]
+    if (length(nz)) min(nz) / 2 else NA_real_
+})
+clr_pseudo[is.na(clr_pseudo)] <- min(clr_pseudo, na.rm = TRUE)
+
+clr_log_mat <- log2(sweep(species_mat, 2, clr_pseudo, "+"))
 clr_mat     <- clr_log_mat - rowMeans(clr_log_mat)
 colnames(clr_mat) <- all_species_cols
 
@@ -425,9 +433,17 @@ if (length(sig_lacto) > 0) {
 
 # Total Lactobacillus trajectory
 lacto_cols_all <- grep("^s__Lactobacillus_", species_cols, value = TRUE)
+lacto_sum <- df_all %>%
+    transmute(lacto_sum = rowSums(across(all_of(lacto_cols_all)), na.rm = TRUE)) %>%
+    pull(lacto_sum)
+
+# Pseudocount: half the smallest observed non-zero total-Lactobacillus
+# abundance, rather than an arbitrary fixed constant.
+lacto_pseudo <- min(lacto_sum[lacto_sum > 0]) / 2
+
 df_lacto <- df_all %>%
     select(participant_id, visit, all_of(lacto_cols_all)) %>%
-    mutate(lacto_total = log2(rowSums(across(all_of(lacto_cols_all)), na.rm = TRUE) + 0.01))
+    mutate(lacto_total = log2(rowSums(across(all_of(lacto_cols_all)), na.rm = TRUE) + lacto_pseudo))
 
 lacto_mat <- df_lacto %>%
     select(participant_id, visit, lacto_total) %>%
@@ -448,7 +464,7 @@ p_lacto_traj <- ggplot(df_lacto, aes(x = visit, y = lacto_total)) +
     scale_x_discrete(labels = visit_labels) +
     theme_Publication() +
     theme(legend.position = "none") +
-    labs(x = "", y = "Total Lactobacillus log2(% + 0.01)",
+    labs(x = "", y = "Total Lactobacillus log2(% + pseudocount)",
          title = "Lactobacillus trajectory (placebo group)")
 
 ggsave(p_lacto_traj,

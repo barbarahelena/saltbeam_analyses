@@ -149,8 +149,8 @@ run_meta_analysis <- function(beam_file, salt3_file, out_csv, out_pdf_detail, ou
                    xlab = "log2 fold change (low -> high salt)",
                    header = "Study",
                    mlab = sprintf("Pooled (REML)  I² = %.0f%%", r$I2))
-            title(main = sprintf("%s  (p = %.4f, q = %.4f)",
-                                  truncate_label(r$description, 55), r$pval, r$qval),
+            title(main = sprintf("%s  (p = %.4f)",
+                                  truncate_label(r$description, 55), r$pval),
                   cex.main = 0.8)
         }
         dev.off()

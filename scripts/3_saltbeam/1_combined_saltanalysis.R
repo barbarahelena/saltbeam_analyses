@@ -254,10 +254,18 @@ df_wide <- as.data.frame(mat) %>%
     left_join(meta, by = "sample_id")
 
 # ── Log10-transform ──────────────────────────────────────────────────────────────
-# log10(relative abundance + pseudocount), per species independently.
-log_pseudo <- 0.01
+# log10(relative abundance + pseudocount), per species independently. The
+# pseudocount itself is per-species too: half that species' own smallest
+# observed non-zero abundance, rather than one constant shared across
+# species of very different typical abundance.
+species_mat <- as.matrix(mat[meta$sample_id, ])
+log_pseudo <- apply(species_mat, 2, function(x) {
+    nz <- x[x > 0]
+    if (length(nz)) min(nz) / 2 else NA_real_
+})
+log_pseudo[is.na(log_pseudo)] <- min(log_pseudo, na.rm = TRUE)
 
-log_mat <- log10(as.matrix(mat[meta$sample_id, ]) + log_pseudo)
+log_mat <- log10(sweep(species_mat, 2, log_pseudo, "+"))
 mat_log <- as_tibble(log_mat, rownames = "sample_id")
 
 df_log <- meta %>% left_join(mat_log, by = "sample_id")
@@ -355,7 +363,7 @@ make_plot_combined <- function(sp, taxname, df, pval, qval) {
         scale_shape_manual(values = c("SALT3" = 16, "BEAM" = 17), name = "Study") +
         labs(
             title    = taxname,
-            subtitle = sprintf("Pooled: p = %s | q = %s", fmt_p(pval), fmt_p(qval)),
+            subtitle = sprintf("Pooled: p = %s", fmt_p(pval)),
             x        = "",
             y        = "log10 abundance"
         ) +

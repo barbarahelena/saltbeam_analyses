@@ -147,8 +147,16 @@ df_all <- df_all %>%
 # Centered log-ratio on the full pathway composition. LinDA itself models the
 # log2-ratio internally on the raw proportions passed in below — this CLR
 # matrix is only used for the boxplots.
-clr_pseudo <- 1e-5
-clr_log_mat <- log2(prop_mat + clr_pseudo)
+# Per-pathway pseudocount: half that pathway's own smallest observed
+# non-zero proportion, rather than one constant shared across pathways of
+# very different typical abundance.
+clr_pseudo <- apply(prop_mat, 2, function(x) {
+    nz <- x[x > 0]
+    if (length(nz)) min(nz) / 2 else NA_real_
+})
+clr_pseudo[is.na(clr_pseudo)] <- min(clr_pseudo, na.rm = TRUE)
+
+clr_log_mat <- log2(sweep(prop_mat, 2, clr_pseudo, "+"))
 clr_mat     <- clr_log_mat - rowMeans(clr_log_mat)
 colnames(clr_mat) <- all_pathway_cols
 
@@ -269,8 +277,7 @@ make_plot_paired <- function(pw, desc, df, pval, qval) {
               plot.title = element_text(size = rel(0.6), face = "bold", hjust = 0.5)) +
         labs(x = "", y = "CLR abundance",
              title    = truncate_label(desc),
-             subtitle = paste0("p = ", formatC(pval, digits = 3, format = "g"),
-                               "  |  q = ", formatC(qval, digits = 3, format = "g")))
+             subtitle = paste0("p = ", formatC(pval, digits = 3, format = "g")))
 }
 
 save_plots <- function(res_sub, df_sub, filename) {

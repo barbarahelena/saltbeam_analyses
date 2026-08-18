@@ -132,13 +132,22 @@ depth_beam <- read_bin_depth("data/BEAM/bin_summary.tsv", "BEAM") %>%
     ) %>%
     filter(participant_id %in% beam_placebo, !is.na(salt_condition))
 
-depth_pseudo <- 0.01
+depth_long <- bind_rows(depth_salt, depth_beam)
 
-depth_wide <- bind_rows(depth_salt, depth_beam) %>%
+# Per-bin pseudocount: half that bin's own smallest observed non-zero depth,
+# rather than one constant shared across bins of very different typical depth.
+bin_pseudo <- depth_long %>%
+    filter(depth > 0) %>%
+    group_by(bin_id) %>%
+    summarise(depth_pseudo = min(depth) / 2, .groups = "drop")
+
+depth_wide <- depth_long %>%
     select(bin_id, study, participant_id, salt_condition, depth) %>%
     pivot_wider(names_from = salt_condition, values_from = depth) %>%
     filter(!is.na(low), !is.na(high)) %>%
-    mutate(log2FC_depth = log2(high + depth_pseudo) - log2(low + depth_pseudo))
+    left_join(bin_pseudo, by = "bin_id") %>%
+    mutate(depth_pseudo = replace_na(depth_pseudo, min(bin_pseudo$depth_pseudo, na.rm = TRUE)),
+           log2FC_depth = log2(high + depth_pseudo) - log2(low + depth_pseudo))
 
 # ── Bin completeness (CheckM2, both studies) ────────────────────────────────
 # Same MIMAG medium-quality filter as 4_saltgenes_assembly.R Section 6 —
@@ -320,7 +329,7 @@ cat("Saved: species_depth_forestplot.pdf\n")
 # compositional comparison, it's each MAG's own paired depth ratio.
 make_plot_species <- function(sp, df_sp, pval, qval, n_bins) {
     df_long <- df_sp %>%
-        select(participant_id, study, low, high) %>%
+        select(participant_id, study, depth_pseudo, low, high) %>%
         pivot_longer(c(low, high), names_to = "condition", values_to = "depth") %>%
         mutate(condition = factor(condition, levels = c("low", "high")),
                log2depth = log2(depth + depth_pseudo))
@@ -332,7 +341,7 @@ make_plot_species <- function(sp, df_sp, pval, qval, n_bins) {
         scale_x_discrete(labels = c("low" = "Low salt", "high" = "High salt")) +
         labs(x = "", y = expression(log[2] * "(depth + pseudocount)"),
              title    = sp,
-             subtitle = sprintf("n = %d  |  p = %.3f  |  q = %.3f", n_bins, pval, qval)) +
+             subtitle = sprintf("n = %d  |  p = %.3f", n_bins, pval)) +
         theme_Publication() +
         theme(plot.title = element_text(face = "bold.italic", size = rel(0.75)))
 }

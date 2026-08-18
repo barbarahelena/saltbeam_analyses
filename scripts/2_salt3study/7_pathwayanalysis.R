@@ -134,9 +134,18 @@ cat(sprintf("Pathways after prevalence filter (subgroups, OR per diet AND per gr
             length(pathways_keep_subgroup), length(pathway_cols)))
 
 # ── Log-transform ──────────────────────────────────────────────────────────────
-# log2(CPM + 1): pseudocount of 1 is standard for CPM data with zero values.
+# log2(CPM + pseudocount), per pathway: half that pathway's own smallest
+# observed non-zero CPM value, rather than one constant (e.g. 1) shared
+# across pathways of very different typical abundance.
+pathways_log <- union(pathways_keep, pathways_keep_subgroup)
+pathway_pseudo <- vapply(pathways_log, function(pw) {
+    nz <- df_all[[pw]][df_all[[pw]] > 0]
+    if (length(nz)) min(nz) / 2 else NA_real_
+}, numeric(1))
+pathway_pseudo[is.na(pathway_pseudo)] <- min(pathway_pseudo, na.rm = TRUE)
+
 df_log <- df_all %>%
-    mutate(across(all_of(union(pathways_keep, pathways_keep_subgroup)), ~ log2(. + 1)))
+    mutate(across(all_of(pathways_log), ~ log2(. + pathway_pseudo[cur_column()])))
 
 # ── Join covariates (compliance + stool consistency) ──────────────────────────
 labs <- readRDS("data/processed_data/SALT3_long_labs.rds") %>%
@@ -239,8 +248,7 @@ make_plot_paired <- function(pw, label, df, pval, qval) {
               plot.title = element_text(size = rel(0.6), face = "bold", hjust = 0.5)) +
         labs(x = "Diet", y = "log2(CPM + 1)",
              title    = truncate_label(label),
-             subtitle = paste0("p = ", formatC(pval, digits = 3, format = "g"),
-                               "  |  q = ", formatC(qval, digits = 3, format = "g")))
+             subtitle = paste0("p = ", formatC(pval, digits = 3, format = "g")))
 }
 
 arrange_and_save <- function(plist, filename) {

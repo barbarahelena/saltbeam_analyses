@@ -118,9 +118,17 @@ cat(sprintf("\nPathways after prevalence filter (OR across visits): %d / %d\n",
             length(pathways_keep), length(pathway_cols)))
 
 # ── Log-transform ──────────────────────────────────────────────────────────────
-# log2(CPM + 1): pseudocount of 1 is standard for CPM data.
+# log2(CPM + pseudocount), per pathway: half that pathway's own smallest
+# observed non-zero CPM value, rather than one constant (e.g. 1) shared
+# across pathways of very different typical abundance.
+pathway_pseudo <- vapply(pathways_keep, function(pw) {
+    nz <- df_all[[pw]][df_all[[pw]] > 0]
+    if (length(nz)) min(nz) / 2 else NA_real_
+}, numeric(1))
+pathway_pseudo[is.na(pathway_pseudo)] <- min(pathway_pseudo, na.rm = TRUE)
+
 df_log <- df_all %>%
-    mutate(across(all_of(pathways_keep), ~ log2(. + 1)))
+    mutate(across(all_of(pathways_keep), ~ log2(. + pathway_pseudo[cur_column()])))
 
 # ── LMM loop ──────────────────────────────────────────────────────────────────
 # Model: y ~ visit + (1|participant_id)
@@ -315,8 +323,7 @@ truncate_label <- function(x, n = 35) {
 
 fmt_pq <- function(p, q) {
     if (length(p) == 0 || is.na(p)) return("NA")
-    paste0("p=", formatC(p, digits = 3, format = "g"),
-           " q=", formatC(q, digits = 3, format = "g"))
+    paste0("p=", formatC(p, digits = 3, format = "g"))
 }
 
 make_plot_paired <- function(pw, df, res) {
