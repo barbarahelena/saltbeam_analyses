@@ -89,20 +89,39 @@ core_genes <- setdiff(gene_cols, c("galE", "murB"))
 cat(sprintf("Assemblies: %d total  |  Core salt genes: %d\n", n_distinct(paste(df_long$bin_id, df_long$study)), length(core_genes)))
 
 # Functional-class grouping of the full core gene panel (identical to
-# scripts/3_saltbeam/4_saltgenes_assembly.R). 4 named compatible-solute
-# pathways (glycine betaine synthesis + its choline-uptake transporter,
-# trehalose, glutathione, ectoine), a broad-specificity compatible-solute
-# transport class (Opu/Bet/Pro systems not tied to one named solute),
-# potassium transport, Na+/H+ antiport + mechanosensitive channels (ion
-# homeostasis), and a general-stress class for the two genes that aren't
-# osmolyte-specific (cspA, mazG).
+# scripts/3_saltbeam/4_saltgenes_assembly.R). Glycine betaine is split by
+# mechanism into two classes: "Glycine betaine synthesis" (betA, betB, and
+# opuB — opuB feeds choline to betA/betB rather than importing betaine
+# itself, so it belongs with the pathway it supplies) and "Glycine betaine
+# transport" (opuA, opuC, betL, proX — ABC/BCCT systems that import
+# preformed betaine/proline betaine directly, homologous to opuB but not
+# part of a synthesis pathway). Trehalose, Glutathione, and Ectoine remain
+# solute-named (this panel has no separate transport genes for those
+# solutes to split out). "Compatible-solute transport" is reserved for proP,
+# the one genuinely broad-specificity transporter in the panel (proline,
+# glycine betaine, and more) that isn't tied to a single named solute.
+# Ion-homeostasis genes are split into two classes rather than one: Na+/H+
+# antiport (mrpA-G, nhaA) is an active hyperosmotic/sodium-toxicity
+# response, while mechanosensitive channels (mscL, mscS) are passive
+# turgor-relief valves that fire on hypoosmotic shock — opposite-direction
+# mechanisms that shouldn't be lumped. Potassium transport and a
+# general-stress class (cspA, mazG, not osmolyte-specific) round out the
+# panel.
 gene_class_map <- tribble(
     ~gene,             ~class,
-    "betA",            "Glycine betaine",
-    "betB",            "Glycine betaine",
-    "opuBA",           "Glycine betaine",
-    "opuBB",           "Glycine betaine",
-    "opuBC",           "Glycine betaine",
+    "betA",            "Glycine betaine synthesis",
+    "betB",            "Glycine betaine synthesis",
+    "opuBA",           "Glycine betaine synthesis",
+    "opuBB",           "Glycine betaine synthesis",
+    "opuBC",           "Glycine betaine synthesis",
+    "opuAA",           "Glycine betaine transport",
+    "opuAB",           "Glycine betaine transport",
+    "opuAC",           "Glycine betaine transport",
+    "opuCA",           "Glycine betaine transport",
+    "opuCB",           "Glycine betaine transport",
+    "opuCC",           "Glycine betaine transport",
+    "betL",            "Glycine betaine transport",
+    "proX",            "Glycine betaine transport",
     "otsA",            "Trehalose",
     "otsB",            "Trehalose",
     "gshA",            "Glutathione",
@@ -112,32 +131,24 @@ gene_class_map <- tribble(
     "ectA",            "Ectoine",
     "ectB",            "Ectoine",
     "ectC",            "Ectoine",
-    "betL",            "Compatible-solute transport",
     "proP",            "Compatible-solute transport",
-    "proX",            "Compatible-solute transport",
-    "opuAA",           "Compatible-solute transport",
-    "opuAB",           "Compatible-solute transport",
-    "opuAC",           "Compatible-solute transport",
-    "opuCA",           "Compatible-solute transport",
-    "opuCB",           "Compatible-solute transport",
-    "opuCC",           "Compatible-solute transport",
     "trkA",            "Potassium transport",
     "trkH",            "Potassium transport",
     "ktrA",            "Potassium transport",
     "ktrB",            "Potassium transport",
     "ktrD",            "Potassium transport",
     "kdpA",            "Potassium transport",
-    "mrpA",            "Na+/H+ antiport & mechanosensitive channels",
-    "mrpA_mrpB_fused", "Na+/H+ antiport & mechanosensitive channels",
-    "mrpB",            "Na+/H+ antiport & mechanosensitive channels",
-    "mrpC",            "Na+/H+ antiport & mechanosensitive channels",
-    "mrpD",            "Na+/H+ antiport & mechanosensitive channels",
-    "mrpE",            "Na+/H+ antiport & mechanosensitive channels",
-    "mrpF",            "Na+/H+ antiport & mechanosensitive channels",
-    "mrpG",            "Na+/H+ antiport & mechanosensitive channels",
-    "nhaA",            "Na+/H+ antiport & mechanosensitive channels",
-    "mscL",            "Na+/H+ antiport & mechanosensitive channels",
-    "mscS",            "Na+/H+ antiport & mechanosensitive channels",
+    "mrpA",            "Na+/H+ antiport",
+    "mrpA_mrpB_fused", "Na+/H+ antiport",
+    "mrpB",            "Na+/H+ antiport",
+    "mrpC",            "Na+/H+ antiport",
+    "mrpD",            "Na+/H+ antiport",
+    "mrpE",            "Na+/H+ antiport",
+    "mrpF",            "Na+/H+ antiport",
+    "mrpG",            "Na+/H+ antiport",
+    "nhaA",            "Na+/H+ antiport",
+    "mscL",            "Mechanosensitive channels",
+    "mscS",            "Mechanosensitive channels",
     "cspA",            "General stress",
     "mazG",            "General stress"
 )
@@ -200,13 +211,22 @@ depth_beam <- read_bin_depth("data/BEAM/bin_summary.tsv", "BEAM") %>%
 cat(sprintf("\nBins with usable depth data: SALT3 %d  |  BEAM (placebo, V2/V4) %d\n",
             n_distinct(depth_salt$bin_id), n_distinct(depth_beam$bin_id)))
 
-depth_pseudo <- 0.01
+depth_long <- bind_rows(depth_salt, depth_beam)
 
-depth_wide <- bind_rows(depth_salt, depth_beam) %>%
+# Per-bin pseudocount: half that bin's own smallest observed non-zero depth,
+# rather than one constant shared across bins of very different typical depth.
+bin_pseudo <- depth_long %>%
+    filter(depth > 0) %>%
+    group_by(bin_id) %>%
+    summarise(depth_pseudo = min(depth) / 2, .groups = "drop")
+
+depth_wide <- depth_long %>%
     select(bin_id, study, participant_id, salt_condition, depth) %>%
     pivot_wider(names_from = salt_condition, values_from = depth) %>%
     filter(!is.na(low), !is.na(high)) %>%
-    mutate(log2FC_depth = log2(high + depth_pseudo) - log2(low + depth_pseudo))
+    left_join(bin_pseudo, by = "bin_id") %>%
+    mutate(depth_pseudo = replace_na(depth_pseudo, min(bin_pseudo$depth_pseudo, na.rm = TRUE)),
+           log2FC_depth = log2(high + depth_pseudo) - log2(low + depth_pseudo))
 
 # ── Bin completeness (CheckM2, both studies) ────────────────────────────────────
 # A shared MIMAG-style threshold (medium quality: >=50% complete) filters out
