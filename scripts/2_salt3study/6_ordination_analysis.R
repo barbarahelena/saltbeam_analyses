@@ -21,8 +21,8 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
             plot.title       = element_text(face = "bold", size = rel(0.8), hjust = 0.5),
             plot.subtitle    = element_text(hjust = 0.5, size = rel(0.7)),
             text             = element_text(),
-            panel.background = element_rect(colour = NA),
-            plot.background  = element_rect(colour = NA),
+            panel.background = element_rect(colour = NA, fill = NA),
+            plot.background  = element_rect(colour = NA, fill = NA),
             panel.border     = element_rect(colour = NA),
             axis.title       = element_text(face = "bold", size = rel(0.8)),
             axis.title.y     = element_text(angle = 90, vjust = 2),
@@ -147,12 +147,12 @@ run_pcoa <- function(mat_sub, meta_sub) {
 perm_label <- function(res) {
     lbl <- sprintf("PERMANOVA R² = %.3f, p = %s",
                    res$perm["visit", "R2"], fmt_p(res$p_perm))
-    if (!is.null(res$perm_urine)) {
-        lbl <- paste0(lbl, sprintf("\nAdj. urine Na: R² = %.3f, p = %s (n=%d)",
-                                   res$perm_urine["visit", "R2"],
-                                   fmt_p(res$perm_urine["visit", "Pr(>F)"]),
-                                   res$n_urine))
-    }
+    # if (!is.null(res$perm_urine)) {
+    #     lbl <- paste0(lbl, sprintf("\nAdj. urine Na: R² = %.3f, p = %s (n=%d)",
+    #                                res$perm_urine["visit", "R2"],
+    #                                fmt_p(res$perm_urine["visit", "Pr(>F)"]),
+    #                                res$n_urine))
+    # }
     lbl
 }
 
@@ -170,8 +170,9 @@ make_pcoa_plot <- function(res, title, add_shape = FALSE, facet = FALSE,
                          xend = Axis.1_HSD, yend = Axis.2_HSD),
                      arrow  = arrow(length = unit(0.14, "cm"), type = "closed"),
                      color  = "grey55", alpha = 0.55, linewidth = 0.35) +
-        stat_ellipse(aes(color = visit), type = "norm", level = 0.8,
-                     linewidth = 0.6, linetype = "dashed") +
+        stat_ellipse(aes(fill = visit, group = visit),
+                geom = "polygon", colour = NA, alpha = 0.15,
+                type = "norm", level = 0.68) +
         scale_color_d3() +
         scale_fill_d3() +
         xlab(paste0("PCo1 (", round(res$expl_var[1], 1), "%)")) +
