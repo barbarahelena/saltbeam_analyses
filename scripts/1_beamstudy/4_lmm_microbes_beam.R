@@ -130,26 +130,17 @@ df_clr <- df_all %>%
     select(-all_of(all_species_cols)) %>%
     left_join(mp_species_clr, by = "sample_id")
 
-# ── Join compliance covariates ─────────────────────────────────────────────────
-beam_labs <- readRDS("data/BEAM/lab_results.RDS") %>%
-    rename(participant_id = ID)
-df_clr <- df_clr %>% left_join(beam_labs, by = c("participant_id", "visit"))
-
-beam_intv <- readRDS("data/BEAM/intervention.RDS") %>%
-    rename(participant_id = ID) %>%
-    select(participant_id, noncompliant_days = Total_NonCompliantDays)
-df_clr <- df_clr %>% left_join(beam_intv, by = "participant_id")
-
-cat(sprintf("UrineSodium available: %d / %d samples\n",
-            sum(!is.na(df_clr$UrineSodium)), nrow(df_clr)))
-cat(sprintf("noncompliant_days available: %d / %d samples\n",
-            sum(!is.na(df_clr$noncompliant_days)), nrow(df_clr)))
+# No compliance covariates. Urine sodium measures the achieved dose (everyone
+# received the same salt load), so adjusting the visit effect for it would
+# remove the part of the effect that runs through sodium — the dose-response
+# analysis lives in 4a_linda_microbes_beam.R. Self-reported missed-capsule
+# days are not used: they don't track the urine sodium response.
 
 # ══════════════════════════════════════════════════════════════════════════════
 # MAIN LMM — y ~ visit + (1|participant_id)
 # ══════════════════════════════════════════════════════════════════════════════
 
-dir.create("results/microbiome/lmm_beam", recursive = TRUE, showWarnings = FALSE)
+dir.create("results/1_beamstudy/lmm", recursive = TRUE, showWarnings = FALSE)
 
 # ── Diagnostic — run these lines before the loop to verify the data ───────────
 cat(sprintf("df_clr rows: %d\n", nrow(df_clr)))
@@ -219,102 +210,14 @@ cat(sprintf("\nMain LMM done. Rows in results: %d\n", nrow(res_all)))
 cat("Significant (p < 0.05) by contrast:\n")
 print(res_all %>% filter(pval < 0.05) %>% count(contrast))
 
-write.csv2(res_all, "results/microbiome/lmm_beam/lmm_results_all.csv", row.names = FALSE)
+write.csv2(res_all, "results/1_beamstudy/lmm/lmm_results_all.csv", row.names = FALSE)
 cat("Saved: lmm_results_all.csv\n")
 
 res_v4 <- res_all %>% filter(contrast == "V4")
 res_v5 <- res_all %>% filter(contrast == "V5")
-write.csv2(res_v4, "results/microbiome/lmm_beam/lmm_results_V4_vs_V2.csv", row.names = FALSE)
-write.csv2(res_v5, "results/microbiome/lmm_beam/lmm_results_V5_vs_V2.csv", row.names = FALSE)
+write.csv2(res_v4, "results/1_beamstudy/lmm/lmm_results_V4_vs_V2.csv", row.names = FALSE)
+write.csv2(res_v5, "results/1_beamstudy/lmm/lmm_results_V5_vs_V2.csv", row.names = FALSE)
 cat("Saved: lmm_results_V4_vs_V2.csv, lmm_results_V5_vs_V2.csv\n")
-
-# ══════════════════════════════════════════════════════════════════════════════
-# COMPLIANCE-ADJUSTED LMM — y ~ visit + UrineSodium + (1|participant_id)
-# ══════════════════════════════════════════════════════════════════════════════
-
-df_urine <- df_clr %>% filter(!is.na(UrineSodium))
-cat(sprintf("\nSamples for urine sodium model: %d\n", nrow(df_urine)))
-
-lmm_urine <- list()
-
-for (sp in species_keep) {
-    df_urine$y <- df_urine[[sp]]
-    fit <- tryCatch(
-        suppressWarnings(lmer(y ~ visit + UrineSodium + (1 | participant_id),
-                              data = df_urine, REML = FALSE)),
-        error = function(e) NULL
-    )
-    if (is.null(fit)) next
-    coef_tab <- summary(fit)$coefficients
-    if (!p_col %in% colnames(coef_tab)) next
-    rows <- grep("^visitV[0-9]", rownames(coef_tab))
-    if (length(rows) == 0) next
-    for (r in rows) {
-        lmm_urine[[length(lmm_urine) + 1]] <- tibble(
-            species  = sp,
-            Tax      = gsub("_", " ", sub("s__", "", sp)),
-            contrast = sub("visit", "", rownames(coef_tab)[r]),
-            estimate = round(coef_tab[r, "Estimate"], 4),
-            se       = round(coef_tab[r, "Std. Error"], 4),
-            ci_low   = round(coef_tab[r, "Estimate"] - 1.96 * coef_tab[r, "Std. Error"], 4),
-            ci_high  = round(coef_tab[r, "Estimate"] + 1.96 * coef_tab[r, "Std. Error"], 4),
-            pval     = round(coef_tab[r, p_col], 5)
-        )
-    }
-}
-
-res_urine <- bind_rows(lmm_urine) %>%
-    group_by(contrast) %>%
-    mutate(qval = p.adjust(pval, method = "fdr")) %>%
-    ungroup() %>%
-    arrange(contrast, pval)
-
-write.csv2(res_urine, "results/microbiome/lmm_beam/lmm_results_adj_urine.csv", row.names = FALSE)
-cat("Saved: lmm_results_adj_urine.csv\n")
-
-# ══════════════════════════════════════════════════════════════════════════════
-# COMPLIANCE-ADJUSTED LMM — y ~ visit + noncompliant_days + (1|participant_id)
-# ══════════════════════════════════════════════════════════════════════════════
-
-df_compl <- df_clr %>% filter(!is.na(noncompliant_days))
-cat(sprintf("\nSamples for noncompliance model: %d\n", nrow(df_compl)))
-
-lmm_compl <- list()
-
-for (sp in species_keep) {
-    df_compl$y <- df_compl[[sp]]
-    fit <- tryCatch(
-        suppressWarnings(lmer(y ~ visit + noncompliant_days + (1 | participant_id),
-                              data = df_compl, REML = FALSE)),
-        error = function(e) NULL
-    )
-    if (is.null(fit)) next
-    coef_tab <- summary(fit)$coefficients
-    if (!p_col %in% colnames(coef_tab)) next
-    rows <- grep("^visitV[0-9]", rownames(coef_tab))
-    if (length(rows) == 0) next
-    for (r in rows) {
-        lmm_compl[[length(lmm_compl) + 1]] <- tibble(
-            species  = sp,
-            Tax      = gsub("_", " ", sub("s__", "", sp)),
-            contrast = sub("visit", "", rownames(coef_tab)[r]),
-            estimate = round(coef_tab[r, "Estimate"], 4),
-            se       = round(coef_tab[r, "Std. Error"], 4),
-            ci_low   = round(coef_tab[r, "Estimate"] - 1.96 * coef_tab[r, "Std. Error"], 4),
-            ci_high  = round(coef_tab[r, "Estimate"] + 1.96 * coef_tab[r, "Std. Error"], 4),
-            pval     = round(coef_tab[r, p_col], 5)
-        )
-    }
-}
-
-res_compl <- bind_rows(lmm_compl) %>%
-    group_by(contrast) %>%
-    mutate(qval = p.adjust(pval, method = "fdr")) %>%
-    ungroup() %>%
-    arrange(contrast, pval)
-
-write.csv2(res_compl, "results/microbiome/lmm_beam/lmm_results_adj_noncompliance.csv", row.names = FALSE)
-cat("Saved: lmm_results_adj_noncompliance.csv\n")
 
 # ══════════════════════════════════════════════════════════════════════════════
 # PLOTS
@@ -367,10 +270,10 @@ v5_down <- res_all %>% filter(contrast == "V5", pval < 0.05, estimate < 0) %>% a
 cat(sprintf("\nV4 — increased: %d, decreased: %d\n", length(v4_up), length(v4_down)))
 cat(sprintf("V5 — increased: %d, decreased: %d\n", length(v5_up), length(v5_down)))
 
-save_plots(v4_up,   "results/microbiome/lmm_beam/lmm_plots_V4_increased.pdf")
-save_plots(v4_down, "results/microbiome/lmm_beam/lmm_plots_V4_decreased.pdf")
-save_plots(v5_up,   "results/microbiome/lmm_beam/lmm_plots_V5_increased.pdf")
-save_plots(v5_down, "results/microbiome/lmm_beam/lmm_plots_V5_decreased.pdf")
+save_plots(v4_up,   "results/1_beamstudy/lmm/lmm_plots_V4_increased.pdf")
+save_plots(v4_down, "results/1_beamstudy/lmm/lmm_plots_V4_decreased.pdf")
+save_plots(v5_up,   "results/1_beamstudy/lmm/lmm_plots_V5_increased.pdf")
+save_plots(v5_down, "results/1_beamstudy/lmm/lmm_plots_V5_decreased.pdf")
 
 # ══════════════════════════════════════════════════════════════════════════════
 # LACTOBACILLUS TARGETED ANALYSIS
@@ -414,7 +317,7 @@ if (nrow(res_lacto) > 0) {
         arrange(contrast, pval)
 }
 
-write.csv2(res_lacto, "results/microbiome/lmm_beam/lmm_results_lactobacillus.csv", row.names = FALSE)
+write.csv2(res_lacto, "results/1_beamstudy/lmm/lmm_results_lactobacillus.csv", row.names = FALSE)
 cat("Saved: lmm_results_lactobacillus.csv\n")
 
 sig_lacto <- if (nrow(res_lacto) > 0) res_lacto %>% filter(pval < 0.05) %>% pull(species) %>% unique() else character(0)
@@ -424,7 +327,7 @@ if (length(sig_lacto) > 0) {
     n  <- length(plist_lacto)
     nc <- min(3, n); nr <- ceiling(n / nc)
     pl <- ggarrange(plotlist = plist_lacto, labels = LETTERS[seq_len(n)], nrow = nr, ncol = nc)
-    ggsave(pl, filename = "results/microbiome/lmm_beam/lmm_plots_lactobacillus.pdf",
+    ggsave(pl, filename = "results/1_beamstudy/lmm/lmm_plots_lactobacillus.pdf",
            width = nc * 3.5, height = nr * 3.5, limitsize = FALSE, device = cairo_pdf)
     message(sprintf("Saved %d Lactobacillus plots", n))
 } else {
@@ -468,7 +371,7 @@ p_lacto_traj <- ggplot(df_lacto, aes(x = visit, y = lacto_total)) +
          title = "Lactobacillus trajectory (placebo group)")
 
 ggsave(p_lacto_traj,
-       filename = "results/microbiome/lmm_beam/lactobacillus_trajectory.pdf",
+       filename = "results/1_beamstudy/lmm/lactobacillus_trajectory.pdf",
        width = 5, height = 5, device = cairo_pdf)
 cat("Saved: lactobacillus_trajectory.pdf\n")
 

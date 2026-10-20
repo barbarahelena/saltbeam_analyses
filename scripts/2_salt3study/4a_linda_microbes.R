@@ -86,7 +86,11 @@ cat(sprintf("Participants with paired HSD/LSD microbiome samples: %d\n",
             n_distinct(df_all$participant_id)))
 print(table(unique(df_all[, c("participant_id", "egfr_group")])$egfr_group))
 
-# ── Join compliance covariate ───────────────────────────────────────────────────
+# ── Join 24h urine sodium (achieved sodium dose) ───────────────────────────────
+# Used as the exposure of the dose-response model below, not as a covariate of
+# the diet model: HSD vs LSD *is* the sodium contrast, so adjusting the diet
+# effect for achieved sodium would remove most of it. Within a diet, variation
+# in urine sodium mainly reflects compliance (plus day-to-day noise).
 labs <- readRDS("data/processed_data/SALT3_long_labs.rds") %>%
     filter(visit %in% c("HSD", "LSD")) %>%
     select(sample_id, ur24_sodium)
@@ -96,7 +100,15 @@ df_all <- df_all %>% left_join(labs, by = "sample_id")
 cat(sprintf("Urine sodium available: %d / %d\n",
             sum(!is.na(df_all$ur24_sodium)), nrow(df_all)))
 
-dir.create("results/microbiome/linda", recursive = TRUE, showWarnings = FALSE)
+# na_within = within-person deviation of 24h urine sodium, per 100 mmol/24h;
+# only defined for participants with urine sodium at both diets.
+df_all <- df_all %>%
+    group_by(participant_id) %>%
+    mutate(na_within = if (sum(!is.na(ur24_sodium)) == 2)
+               (ur24_sodium - mean(ur24_sodium)) / 100 else NA_real_) %>%
+    ungroup()
+
+dir.create("results/2_salt3study/linda", recursive = TRUE, showWarnings = FALSE)
 
 # ── CLR-transform (visualization only) ─────────────────────────────────────────
 # Centered log-ratio, computed over the full composition (all species, incl.
@@ -131,7 +143,7 @@ df_clr <- df_all %>%
 prev_filter       <- 0.20    # keep species detected in >=20% of samples
 mean_abund_filter <- 0.0005  # keep species with mean relative abundance >=0.05%
 
-run_linda <- function(df, formula_str, covars = character(0)) {
+run_linda <- function(df, formula_str, covars = character(0), term = "visitHSD") {
     feature_dat <- df %>%
         select(sample_id, all_of(species_cols)) %>%
         column_to_rownames("sample_id") %>%
@@ -154,7 +166,7 @@ run_linda <- function(df, formula_str, covars = character(0)) {
         alpha               = 0.05
     )
 
-    fit$output[["visitHSD"]] %>%
+    fit$output[[term]] %>%
         rownames_to_column("species") %>%
         as_tibble() %>%
         transmute(
@@ -178,7 +190,7 @@ run_linda <- function(df, formula_str, covars = character(0)) {
 
 cat("\nRunning LinDA — all participants...\n")
 res_all <- run_linda(df_all, "~ visit + (1 | participant_id)")
-write.csv2(res_all, "results/microbiome/linda/linda_results_all.csv", row.names = FALSE)
+write.csv2(res_all, "results/2_salt3study/linda/linda_results_all.csv", row.names = FALSE)
 cat(sprintf("Saved linda_results_all.csv — %d species, %d significant (p<0.05)\n",
             nrow(res_all), sum(res_all$pval < 0.05)))
 
@@ -189,7 +201,7 @@ cat(sprintf("Saved linda_results_all.csv — %d species, %d significant (p<0.05)
 cat("\nRunning LinDA — eGFR ≥60 ml/min...\n")
 df_ge60 <- df_all %>% filter(egfr_group == "≥60 ml/min")
 res_ge60 <- run_linda(df_ge60, "~ visit + (1 | participant_id)")
-write.csv2(res_ge60, "results/microbiome/linda/linda_results_egfr_ge60.csv", row.names = FALSE)
+write.csv2(res_ge60, "results/2_salt3study/linda/linda_results_egfr_ge60.csv", row.names = FALSE)
 cat(sprintf("Saved linda_results_egfr_ge60.csv — %d species, %d significant\n",
             nrow(res_ge60), sum(res_ge60$pval < 0.05)))
 
@@ -200,19 +212,27 @@ cat(sprintf("Saved linda_results_egfr_ge60.csv — %d species, %d significant\n"
 cat("\nRunning LinDA — eGFR <60 ml/min...\n")
 df_lt60 <- df_all %>% filter(egfr_group == "<60 ml/min")
 res_lt60 <- run_linda(df_lt60, "~ visit + (1 | participant_id)")
-write.csv2(res_lt60, "results/microbiome/linda/linda_results_egfr_lt60.csv", row.names = FALSE)
+write.csv2(res_lt60, "results/2_salt3study/linda/linda_results_egfr_lt60.csv", row.names = FALSE)
 cat(sprintf("Saved linda_results_egfr_lt60.csv — %d species, %d significant\n",
             nrow(res_lt60), sum(res_lt60$pval < 0.05)))
 
 # ══════════════════════════════════════════════════════════════════════════════
-# URINE-SODIUM-ADJUSTED LinDA — ~ visit + ur24_sodium + (1|participant_id)
+# DOSE-RESPONSE LinDA — ~ visit + na_within + (1|participant_id)
+# Key term: na_within (log2FC per 100 mmol/24h within-person change in urine
+# sodium) — do participants whose sodium rose more than average also change
+# more, beyond the average LSD -> HSD effect? Complete pairs only. Same model
+# as BEAM — feeds the dose-response meta-analysis in
+# scripts/3_saltbeam/1a_linda_metaanalysis.R.
 # ══════════════════════════════════════════════════════════════════════════════
 
-df_urine <- df_all %>% filter(!is.na(ur24_sodium))
-cat(sprintf("\nSamples for urine sodium model: %d\n", nrow(df_urine)))
-res_urine <- run_linda(df_urine, "~ visit + ur24_sodium + (1 | participant_id)", "ur24_sodium")
-write.csv2(res_urine, "results/microbiome/linda/linda_results_adj_urine.csv", row.names = FALSE)
-cat(sprintf("Saved linda_results_adj_urine.csv — %d significant\n", sum(res_urine$pval < 0.05)))
+df_dose <- df_all %>% filter(!is.na(na_within))
+cat(sprintf("\nParticipants in dose-response model: %d\n", n_distinct(df_dose$participant_id)))
+res_dose <- run_linda(df_dose, "~ visit + na_within + (1 | participant_id)", "na_within",
+                      term = "na_within")
+write.csv2(res_dose, "results/2_salt3study/linda/linda_results_doseresponse_urinesodium.csv",
+           row.names = FALSE)
+cat(sprintf("Saved linda_results_doseresponse_urinesodium.csv — %d significant\n",
+            sum(res_dose$pval < 0.05)))
 
 # ══════════════════════════════════════════════════════════════════════════════
 # PLOTS (CLR abundance, for visualization only — see note above)
@@ -255,23 +275,23 @@ save_plots <- function(res_sub, df_sub, filename) {
 all_up   <- res_all %>% filter(pval < 0.05, log2FC > 0) %>% arrange(pval)
 all_down <- res_all %>% filter(pval < 0.05, log2FC < 0) %>% arrange(pval)
 cat(sprintf("\nAll — increased: %d, decreased: %d\n", nrow(all_up), nrow(all_down)))
-save_plots(all_up,   df_clr, "results/microbiome/linda/linda_plots_all_increased.pdf")
-save_plots(all_down, df_clr, "results/microbiome/linda/linda_plots_all_decreased.pdf")
+save_plots(all_up,   df_clr, "results/2_salt3study/linda/linda_plots_all_increased.pdf")
+save_plots(all_down, df_clr, "results/2_salt3study/linda/linda_plots_all_decreased.pdf")
 
 # eGFR ≥60 ml/min
 df_ge60_clr <- df_clr %>% filter(egfr_group == "≥60 ml/min")
 ge60_up   <- res_ge60 %>% filter(pval < 0.05, log2FC > 0) %>% arrange(pval)
 ge60_down <- res_ge60 %>% filter(pval < 0.05, log2FC < 0) %>% arrange(pval)
 cat(sprintf("eGFR ≥60 ml/min — increased: %d, decreased: %d\n", nrow(ge60_up), nrow(ge60_down)))
-save_plots(ge60_up,   df_ge60_clr, "results/microbiome/linda/linda_plots_egfr_ge60_increased.pdf")
-save_plots(ge60_down, df_ge60_clr, "results/microbiome/linda/linda_plots_egfr_ge60_decreased.pdf")
+save_plots(ge60_up,   df_ge60_clr, "results/2_salt3study/linda/linda_plots_egfr_ge60_increased.pdf")
+save_plots(ge60_down, df_ge60_clr, "results/2_salt3study/linda/linda_plots_egfr_ge60_decreased.pdf")
 
 # eGFR <60 ml/min
 df_lt60_clr <- df_clr %>% filter(egfr_group == "<60 ml/min")
 lt60_up   <- res_lt60 %>% filter(pval < 0.05, log2FC > 0) %>% arrange(pval)
 lt60_down <- res_lt60 %>% filter(pval < 0.05, log2FC < 0) %>% arrange(pval)
 cat(sprintf("eGFR <60 ml/min — increased: %d, decreased: %d\n", nrow(lt60_up), nrow(lt60_down)))
-save_plots(lt60_up,   df_lt60_clr, "results/microbiome/linda/linda_plots_egfr_lt60_increased.pdf")
-save_plots(lt60_down, df_lt60_clr, "results/microbiome/linda/linda_plots_egfr_lt60_decreased.pdf")
+save_plots(lt60_up,   df_lt60_clr, "results/2_salt3study/linda/linda_plots_egfr_lt60_increased.pdf")
+save_plots(lt60_down, df_lt60_clr, "results/2_salt3study/linda/linda_plots_egfr_lt60_decreased.pdf")
 
 message("All done.")

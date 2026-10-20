@@ -50,7 +50,7 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-out_dir <- "results/microbiome/saltgenes_assembly"
+out_dir <- "results/3_saltbeam/saltgenes_assembly"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -58,14 +58,23 @@ dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 # ══════════════════════════════════════════════════════════════════════════════
 
 # ── Gene x assembly tables, long format, tagged by study ──────────────────────
+# Genes whose v8 HMM cutoff has F1 < 0.6 (refdb/v8/hmms/cutoff_manifest.tsv)
+# are annotated too unreliably to interpret and are dropped from the panel.
+# Same rule as the HELIUS assembly scripts (scripts/4_helius/2_annotation/).
+min_hmm_f1 <- 0.6
+genes_excluded <- read_tsv("data/refdb_v8_cutoff_manifest.tsv", show_col_types = FALSE) %>%
+    filter(f1_at_cutoff < min_hmm_f1) %>%
+    pull(family)
+
 read_gene_assembly <- function(path, study_name) {
     read_tsv(path, show_col_types = FALSE) %>%
         pivot_longer(-gene, names_to = "bin_id", values_to = "value") %>%
+        filter(!gene %in% genes_excluded) %>%
         mutate(study = study_name)
 }
 
-genes_salt <- read_gene_assembly("data/SALT/260816_annotate_gene_counts.tsv", "SALT3")
-genes_beam <- read_gene_assembly("data/BEAM/260816_annotate_gene_counts.tsv", "BEAM")
+genes_salt <- read_gene_assembly("data/SALT/annotate_gene_counts.tsv", "SALT3")
+genes_beam <- read_gene_assembly("data/BEAM/annotate_gene_counts.tsv", "BEAM")
 
 df_long <- bind_rows(genes_salt, genes_beam) %>%
     mutate(present = value > 0)
@@ -74,6 +83,7 @@ n_bins_salt <- n_distinct(genes_salt$bin_id)
 n_bins_beam <- n_distinct(genes_beam$bin_id)
 cat(sprintf("Assemblies: %d total  |  SALT3: %d  |  BEAM: %d\n",
             n_bins_salt + n_bins_beam, n_bins_salt, n_bins_beam))
+cat(sprintf("Excluded genes (v8 HMM F1 < %.1f): %s\n", min_hmm_f1, paste(genes_excluded, collapse = ", ")))
 
 # ── GTDB-Tk taxonomy, tagged by study ──────────────────────────────────────────
 tax_ranks <- c("domain", "phylum", "class", "order", "family", "genus", "species")

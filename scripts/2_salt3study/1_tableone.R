@@ -9,7 +9,7 @@ demo <- readRDS("data/processed_data/SALT3_long_demographics.rds")
 labs <- readRDS("data/processed_data/SALT3_long_labs.rds")
 bp   <- readRDS("data/processed_data/SALT3_long_bp.rds")
 
-dir.create("results/tables", recursive = TRUE, showWarnings = FALSE)
+dir.create("results/2_salt3study/tables", recursive = TRUE, showWarnings = FALSE)
 
 # ── Baseline dataset (screening visit) ───────────────────────────────────────
 scr <- demo %>%
@@ -74,7 +74,7 @@ t1 <- scr %>%
   as.data.frame()
 
 t1 <- t1 %>% mutate(across(everything(), \(x) trimws(x, "both")))
-write.csv2(t1, "results/tables/tableone_SALT3_by_diagnosis.csv")
+write.csv2(t1, "results/2_salt3study/tables/tableone_SALT3_by_diagnosis.csv")
 
 # ── Table 1: stratified by eGFR group (≥60 vs <60 ml/min) ────────────────────
 t1_egfr <- scr %>%
@@ -90,7 +90,7 @@ t1_egfr <- scr %>%
   as.data.frame()
 
 t1_egfr <- t1_egfr %>% mutate(across(everything(), \(x) trimws(x, "both")))
-write.csv2(t1_egfr, "results/tables/tableone_SALT3_by_egfr.csv")
+write.csv2(t1_egfr, "results/2_salt3study/tables/tableone_SALT3_by_egfr.csv")
 
 # ── Table 1: overall (no stratification) ─────────────────────────────────────
 t1_overall <- scr %>%
@@ -104,9 +104,9 @@ t1_overall <- scr %>%
   as.data.frame()
 
 t1_overall <- t1_overall %>% mutate(across(everything(), \(x) trimws(x, "both")))
-write.csv2(t1_overall, "results/tables/tableone_SALT3_overall.csv")
+write.csv2(t1_overall, "results/2_salt3study/tables/tableone_SALT3_overall.csv")
 
-message("Done. Tables written to results/tables/")
+message("Done. Tables written to results/2_salt3study/tables/")
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -146,7 +146,7 @@ t1_mb <- scr_mb %>%
   as.data.frame()
 
 t1_mb <- t1_mb %>% mutate(across(everything(), \(x) trimws(x, "both")))
-write.csv2(t1_mb, "results/tables/tableone_SALT3_microbiome_overall.csv")
+write.csv2(t1_mb, "results/2_salt3study/tables/tableone_SALT3_microbiome_overall.csv")
 
 # ── Microbiome table: stratified by diagnosis group ───────────────────────────
 # Note: CKD n=3 — cell sizes too small for reliable testing; test=FALSE
@@ -163,7 +163,7 @@ t1_mb_dx <- scr_mb %>%
   as.data.frame()
 
 t1_mb_dx <- t1_mb_dx %>% mutate(across(everything(), \(x) trimws(x, "both")))
-write.csv2(t1_mb_dx, "results/tables/tableone_SALT3_microbiome_by_diagnosis.csv")
+write.csv2(t1_mb_dx, "results/2_salt3study/tables/tableone_SALT3_microbiome_by_diagnosis.csv")
 
 # ── Microbiome table: stratified by eGFR group ────────────────────────────────
 # Note: <60 ml/min n=6 — cell sizes too small for reliable testing; test=FALSE
@@ -180,6 +180,6 @@ t1_mb_egfr <- scr_mb %>%
   as.data.frame()
 
 t1_mb_egfr <- t1_mb_egfr %>% mutate(across(everything(), \(x) trimws(x, "both")))
-write.csv2(t1_mb_egfr, "results/tables/tableone_SALT3_microbiome_by_egfr.csv")
+write.csv2(t1_mb_egfr, "results/2_salt3study/tables/tableone_SALT3_microbiome_by_egfr.csv")
 
-message("Microbiome tables written to results/tables/")
+message("Microbiome tables written to results/2_salt3study/tables/")

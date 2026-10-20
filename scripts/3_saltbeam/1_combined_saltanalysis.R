@@ -64,7 +64,7 @@ fmt_p <- function(p) {
 # Condition fill colours (boxes); points are always grey30
 cond_colors <- c("low" = "#1F77B4FF", "high" = "#FF7F0EFF")
 
-dir.create("results/microbiome/combined", recursive = TRUE, showWarnings = FALSE)
+dir.create("results/3_saltbeam/combined", recursive = TRUE, showWarnings = FALSE)
 
 # ══════════════════════════════════════════════════════════════════════════════
 # DATA LOADING
@@ -162,7 +162,7 @@ perm_hl <- adonis2(bray ~ salt_condition + study,
 cat("\nPERMANOVA — high vs low (both studies):\n")
 print(perm_hl)
 write.csv2(as.data.frame(perm_hl),
-           "results/microbiome/combined/permanova_high_vs_low.csv")
+           "results/3_saltbeam/combined/permanova_high_vs_low.csv")
 
 perm_r2 <- perm_hl["salt_condition", "R2"]
 perm_p  <- perm_hl["salt_condition", "Pr(>F)"]
@@ -185,7 +185,7 @@ p_pcoa <- ggplot(pcoa_df, aes(x = PC1, y = PC2)) +
          subtitle = sprintf("PERMANOVA: R² = %.3f | p = %s", perm_r2, fmt_p(perm_p))) +
     theme_Publication()
 
-ggsave("results/microbiome/combined/pcoa_combined.pdf", p_pcoa,
+ggsave("results/3_saltbeam/combined/pcoa_combined.pdf", p_pcoa,
        width = 7, height = 6, device = cairo_pdf)
 cat("Saved: pcoa_combined.pdf\n")
 
@@ -208,7 +208,7 @@ p_dist <- ggplot(dist_df, aes(x = study, y = bc_low_high, fill = study)) +
          title = "Within-person microbiome shift under salt intervention") +
     theme_Publication()
 
-ggsave("results/microbiome/combined/braydist_low_vs_high.pdf", p_dist,
+ggsave("results/3_saltbeam/combined/braydist_low_vs_high.pdf", p_dist,
        width = 5, height = 6, device = cairo_pdf)
 cat("Saved: braydist_low_vs_high.pdf\n")
 
@@ -228,7 +228,7 @@ alpha_coef <- summary(fit_alpha)$coefficients
 cat("\nAlpha diversity LMM (Shannon):\n")
 print(round(alpha_coef, 4))
 write.csv2(as.data.frame(alpha_coef),
-           "results/microbiome/combined/shannon_lmm.csv")
+           "results/3_saltbeam/combined/shannon_lmm.csv")
 
 p_shannon <- ggplot(shannon_df,
                     aes(x = salt_condition, y = shannon, fill = salt_condition)) +
@@ -241,7 +241,7 @@ p_shannon <- ggplot(shannon_df,
          title = "Alpha diversity by salt condition (pooled)") +
     theme_Publication()
 
-ggsave("results/microbiome/combined/shannon_combined.pdf", p_shannon,
+ggsave("results/3_saltbeam/combined/shannon_combined.pdf", p_shannon,
        width = 6, height = 5, device = cairo_pdf)
 cat("Saved: shannon_combined.pdf\n")
 
@@ -338,7 +338,7 @@ cat(sprintf("Modelled species: %d / %d (rest failed to converge)\n",
 cat(sprintf("Significant (p < 0.05): %d | (q < 0.05): %d\n",
             sum(res_all$pval < 0.05, na.rm = TRUE), sum(res_all$qval < 0.05, na.rm = TRUE)))
 
-write.csv2(res_all, "results/microbiome/combined/lmm_results_combined.csv",
+write.csv2(res_all, "results/3_saltbeam/combined/lmm_results_combined.csv",
            row.names = FALSE)
 
 # ── Plot helpers ───────────────────────────────────────────────────────────────
@@ -397,7 +397,7 @@ hi_up   <- res_all %>% filter(pval < 0.05, estimate > 0) %>% arrange(pval)
 hi_down <- res_all %>% filter(pval < 0.05, estimate < 0) %>% arrange(pval)
 cat(sprintf("\nHigh vs low (pooled) — increased: %d, decreased: %d\n",
             nrow(hi_up), nrow(hi_down)))
-plot_group(hi_up,   df_log, "results/microbiome/combined/lmm_plots_high_increased.pdf")
-plot_group(hi_down, df_log, "results/microbiome/combined/lmm_plots_high_decreased.pdf")
+plot_group(hi_up,   df_log, "results/3_saltbeam/combined/lmm_plots_high_increased.pdf")
+plot_group(hi_down, df_log, "results/3_saltbeam/combined/lmm_plots_high_decreased.pdf")
 
-message("\nDone. All outputs written to results/microbiome/combined/")
+message("\nDone. All outputs written to results/3_saltbeam/combined/")

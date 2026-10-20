@@ -5,7 +5,7 @@
 library(tableone)
 library(tidyverse)
 
-dir.create("results/tables_beam", recursive = TRUE, showWarnings = FALSE)
+dir.create("results/1_beamstudy/tables", recursive = TRUE, showWarnings = FALSE)
 
 # ── Load demographics ──────────────────────────────────────────────────────────
 # Wide-format file: one row per participant. V1 variables = pre-study measurements.
@@ -54,7 +54,7 @@ t1_overall <- demo %>%
     as.data.frame() %>%
     mutate(across(everything(), \(x) trimws(x, "both")))
 
-write.csv2(t1_overall, "results/tables_beam/tableone_BEAM_overall.csv")
+write.csv2(t1_overall, "results/1_beamstudy/tables/tableone_BEAM_overall.csv")
 cat("Overall table written.\n")
 
 # ── Table 1: stratified by treatment group ─────────────────────────────────────
@@ -71,7 +71,7 @@ t1_strat <- demo %>%
     as.data.frame() %>%
     mutate(across(everything(), \(x) trimws(x, "both")))
 
-write.csv2(t1_strat, "results/tables_beam/tableone_BEAM_by_treatment.csv")
+write.csv2(t1_strat, "results/1_beamstudy/tables/tableone_BEAM_by_treatment.csv")
 cat("Stratified table written.\n")
 
 
@@ -108,7 +108,7 @@ t1_mb <- demo_mb %>%
     as.data.frame() %>%
     mutate(across(everything(), \(x) trimws(x, "both")))
 
-write.csv2(t1_mb, "results/tables_beam/tableone_BEAM_microbiome_overall.csv")
+write.csv2(t1_mb, "results/1_beamstudy/tables/tableone_BEAM_microbiome_overall.csv")
 
 # Microbiome subset — stratified by treatment group
 t1_mb_strat <- demo_mb %>%
@@ -124,6 +124,6 @@ t1_mb_strat <- demo_mb %>%
     as.data.frame() %>%
     mutate(across(everything(), \(x) trimws(x, "both")))
 
-write.csv2(t1_mb_strat, "results/tables_beam/tableone_BEAM_microbiome_by_treatment.csv")
+write.csv2(t1_mb_strat, "results/1_beamstudy/tables/tableone_BEAM_microbiome_by_treatment.csv")
 
-message("Done. Tables written to results/tables_beam/")
+message("Done. Tables written to results/1_beamstudy/tables/")

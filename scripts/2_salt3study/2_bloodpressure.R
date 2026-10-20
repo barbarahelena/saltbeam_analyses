@@ -150,7 +150,7 @@ plot_bp_lines <- function(data, var, ylab, title) {
 # Returns a save function bound to a specific subfolder.
 make_saver <- function(subdir) {
   function(plot, name, width = 9, height = 5) {
-    path <- str_c("results/bloodpressure/", subdir, "/")
+    path <- str_c("results/2_salt3study/bloodpressure/", subdir, "/")
     dir.create(path, recursive = TRUE, showWarnings = FALSE)
     ggsave(str_c(path, name, ".pdf"),  plot = plot, width = width, height = height,
            device = cairo_pdf)
@@ -164,11 +164,11 @@ make_saver <- function(subdir) {
 # ── Analysis function ──────────────────────────────────────────────────────────
 # df_bp     : HSD/LSD rows with baseline covariates joined
 # df_bp_all : all visits (including screening) with baseline covariates joined
-# subdir    : subfolder under results/bloodpressure/
+# subdir    : subfolder under results/2_salt3study/bloodpressure/
 run_bp_analysis <- function(df_bp, df_bp_all, subdir) {
 
   save_plot  <- make_saver(subdir)
-  outdir     <- str_c("results/bloodpressure/", subdir)
+  outdir     <- str_c("results/2_salt3study/bloodpressure/", subdir)
   colors_grp <- c("≥60 ml/min" = "#1F77B4FF", "<60 ml/min" = "#FF7F0EFF")
 
   # Office BP — LMM ----

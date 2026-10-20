@@ -45,21 +45,30 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-out_dir <- "results/microbiome/saltgenes_assembly"
+out_dir <- "results/3_saltbeam/saltgenes_assembly"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 # ══════════════════════════════════════════════════════════════════════════════
 # DATA LOADING — same as scripts/3_saltbeam/4_saltgenes_assembly.R Sections 1-4
 # ══════════════════════════════════════════════════════════════════════════════
 
+# Genes whose v8 HMM cutoff has F1 < 0.6 (refdb/v8/hmms/cutoff_manifest.tsv)
+# are annotated too unreliably to interpret and are dropped from the panel.
+# Same rule as the HELIUS assembly scripts (scripts/4_helius/2_annotation/).
+min_hmm_f1 <- 0.6
+genes_excluded <- read_tsv("data/refdb_v8_cutoff_manifest.tsv", show_col_types = FALSE) %>%
+    filter(f1_at_cutoff < min_hmm_f1) %>%
+    pull(family)
+
 read_gene_assembly <- function(path, study_name) {
     read_tsv(path, show_col_types = FALSE) %>%
         pivot_longer(-gene, names_to = "bin_id", values_to = "value") %>%
+        filter(!gene %in% genes_excluded) %>%
         mutate(study = study_name)
 }
 
-genes_salt <- read_gene_assembly("data/SALT/260816_annotate_gene_counts.tsv", "SALT3")
-genes_beam <- read_gene_assembly("data/BEAM/260816_annotate_gene_counts.tsv", "BEAM")
+genes_salt <- read_gene_assembly("data/SALT/annotate_gene_counts.tsv", "SALT3")
+genes_beam <- read_gene_assembly("data/BEAM/annotate_gene_counts.tsv", "BEAM")
 
 df_long <- bind_rows(genes_salt, genes_beam) %>%
     mutate(present = value > 0)
@@ -87,6 +96,7 @@ gene_cols  <- unique(df_long$gene)
 core_genes <- setdiff(gene_cols, c("galE", "murB"))
 
 cat(sprintf("Assemblies: %d total  |  Core salt genes: %d\n", n_distinct(paste(df_long$bin_id, df_long$study)), length(core_genes)))
+cat(sprintf("Excluded genes (v8 HMM F1 < %.1f): %s\n", min_hmm_f1, paste(genes_excluded, collapse = ", ")))
 
 # Functional-class grouping of the full core gene panel (identical to
 # scripts/3_saltbeam/4_saltgenes_assembly.R). Glycine betaine is split by
@@ -418,7 +428,7 @@ norm_species <- function(x) {
         str_squish()
 }
 
-meta_primary <- read_csv2("results/microbiome/combined/linda_metaanalysis.csv", show_col_types = FALSE)
+meta_primary <- read_csv2("results/3_saltbeam/combined/linda_metaanalysis.csv", show_col_types = FALSE)
 
 targets <- meta_primary %>%
     filter(pval < 0.05) %>%
@@ -547,26 +557,40 @@ build_meta_gene_heatmap <- function(bins, file_suffix, title_suffix, genes_filte
 
 # Restrict the meta-analysis gene heatmap to genes with a meaningful bin-level
 # depth response — the uncorrected LM forest plot from Section 1
-# (gene_depth_lm_uncorrected.pdf/csv), estimate > 0 (higher depth log2FC in
-# carriers than non-carriers). This is a different question from prevalence
-# or meta-analysis effect size: it screens the gene panel down to the ones
-# whose own carriage tracks a genome's own salt response.
+# (gene_depth_lm_uncorrected.pdf/csv): estimate > 0 (higher depth log2FC in
+# carriers than non-carriers) with at least weak support (p < 0.2), so genes
+# whose estimate merely scatters around zero don't fill the heatmap. This is a
+# different question from prevalence or meta-analysis effect size: it screens
+# the gene panel down to the ones whose own carriage tracks a genome's own
+# salt response.
 #
-# gor and trkA are dropped from that list even though they pass the estimate
-# cutoff: both are near-universal in the matched assemblies, so they don't
-# discriminate between taxa in the heatmap — every row lights up regardless
-# of the taxon, which is exactly what the estimate filter is meant to screen
-# out (a gene needs a real carrier/non-carrier contrast to be informative).
+# Genes carried by >=90% of the matched assemblies are also dropped: they
+# don't discriminate between taxa in the heatmap — every row lights up
+# regardless of the taxon (a gene needs a real carrier/non-carrier contrast
+# to be informative). Derived from the matched bins each run rather than
+# hard-coded, since which genes are near-universal shifts with the annotation.
 gene_depth_estimate_cutoff <- 0
-genes_too_prevalent <- c("gor", "trkA")
+gene_depth_p_cutoff        <- 0.2
+max_matched_prevalence     <- 0.90
+
+genes_too_prevalent <- matched_bins %>%
+    distinct(bin_id, study) %>%
+    inner_join(df_long %>% select(bin_id, study, gene, present), by = c("bin_id", "study")) %>%
+    group_by(gene) %>%
+    summarise(prevalence = mean(present), .groups = "drop") %>%
+    filter(prevalence >= max_matched_prevalence) %>%
+    pull(gene)
 
 genes_high_depth_estimate <- lm_by_gene_relaxed %>%
-    filter(estimate > gene_depth_estimate_cutoff, !item %in% genes_too_prevalent) %>%
+    filter(estimate > gene_depth_estimate_cutoff, pval < gene_depth_p_cutoff,
+           !item %in% genes_too_prevalent) %>%
     pull(item)
 
-cat(sprintf("\nRestricting meta-analysis gene heatmap to %d/%d genes with depth-response estimate > %.1f (gene_depth_lm_uncorrected.csv, excluding near-universal %s): %s\n",
+cat(sprintf("\nRestricting meta-analysis gene heatmap to %d/%d genes with depth-response estimate > %.1f and p < %.1f (gene_depth_lm_uncorrected.csv), excluding genes in >=%.0f%% of matched assemblies (%s): %s\n",
             length(genes_high_depth_estimate), n_distinct(lm_by_gene_relaxed$item), gene_depth_estimate_cutoff,
-            paste(genes_too_prevalent, collapse = "/"), paste(genes_high_depth_estimate, collapse = ", ")))
+            gene_depth_p_cutoff, max_matched_prevalence * 100,
+            if (length(genes_too_prevalent) > 0) paste(genes_too_prevalent, collapse = "/") else "none",
+            paste(genes_high_depth_estimate, collapse = ", ")))
 
 gene_meta_carriage <- build_meta_gene_heatmap(
     matched_bins, "", "",

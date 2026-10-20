@@ -189,132 +189,26 @@ cat("\nRunning LMM — all placebo participants...\n")
 res_all <- run_lmm(df_log, pathways_keep)
 
 # ── Save results ───────────────────────────────────────────────────────────────
-dir.create("results/microbiome/pathways_beam", recursive = TRUE, showWarnings = FALSE)
+dir.create("results/1_beamstudy/pathways", recursive = TRUE, showWarnings = FALSE)
 
-write.csv2(res_all, "results/microbiome/pathways_beam/lmm_results_all.csv",
+write.csv2(res_all, "results/1_beamstudy/pathways/lmm_results_all.csv",
            row.names = FALSE)
 
 res_v4 <- res_all %>% filter(contrast == "V4")
 res_v5 <- res_all %>% filter(contrast == "V5")
-write.csv2(res_v4, "results/microbiome/pathways_beam/lmm_results_V4_vs_V2.csv",
+write.csv2(res_v4, "results/1_beamstudy/pathways/lmm_results_V4_vs_V2.csv",
            row.names = FALSE)
-write.csv2(res_v5, "results/microbiome/pathways_beam/lmm_results_V5_vs_V2.csv",
+write.csv2(res_v5, "results/1_beamstudy/pathways/lmm_results_V5_vs_V2.csv",
            row.names = FALSE)
 
 cat(sprintf("\nSignificant (p < 0.05) — V4 vs V2: %d | V5 vs V2: %d\n",
             sum(res_v4$pval < 0.05), sum(res_v5$pval < 0.05)))
 
-# ── Compliance-adjusted LMMs ──────────────────────────────────────────────────
-# Two separate sensitivity models:
-#   Model B: y ~ visit + UrineSodium + (1|participant_id)
-#   Model C: y ~ visit + noncompliant_days + (1|participant_id)
-#            noncompliant_days = Total_NonCompliantDays from intervention.RDS
-beam_labs_file <- "data/BEAM/lab_results.RDS"
-beam_intv_file <- "data/BEAM/intervention.RDS"
-
-if (file.exists(beam_labs_file)) {
-    beam_labs <- readRDS(beam_labs_file) %>%
-        rename(participant_id = ID)
-    df_log <- df_log %>% left_join(beam_labs, by = c("participant_id", "visit"))
-    cat(sprintf("\nLab data loaded.\n"))
-    cat(sprintf("  UrineSodium available: %d / %d samples\n",
-                sum(!is.na(df_log$UrineSodium)), nrow(df_log)))
-}
-
-if (file.exists(beam_intv_file)) {
-    beam_intv <- readRDS(beam_intv_file) %>%
-        rename(participant_id = ID) %>%
-        select(participant_id, noncompliant_days = Total_NonCompliantDays)
-    df_log <- df_log %>% left_join(beam_intv, by = "participant_id")
-    cat(sprintf("  noncompliant_days available: %d / %d samples\n",
-                sum(!is.na(df_log$noncompliant_days)), nrow(df_log)))
-}
-
-if (file.exists(beam_labs_file) || file.exists(beam_intv_file)) {
-
-    run_lmm_cov <- function(df, pathways, covariate) {
-        df_cov <- df %>% filter(!is.na(.data[[covariate]]))
-        if (nrow(df_cov) < 6) {
-            message("Too few samples with ", covariate, " — skipping")
-            return(tibble(pathway_id=character(), description=character(),
-                          contrast=character(), estimate=numeric(), se=numeric(),
-                          ci_low=numeric(), ci_high=numeric(), pval=numeric(),
-                          qval=numeric(), sig=character()))
-        }
-        results <- lapply(pathways, function(pw) {
-            df_cov$y <- df_cov[[pw]]
-            fml <- as.formula(paste0("y ~ visit + ", covariate, " + (1 | participant_id)"))
-            fit <- tryCatch(
-                suppressWarnings(lmer(fml, data = df_cov, REML = FALSE)),
-                error = function(e) NULL
-            )
-            if (is.null(fit)) return(NULL)
-            coef_tab <- summary(fit)$coefficients
-            rows  <- grep("^visitV[0-9]", rownames(coef_tab))
-            p_col <- "Pr(>|t|)"
-            if (length(rows) == 0 || !p_col %in% colnames(coef_tab)) return(NULL)
-            desc <- pathway_lookup$description[pathway_lookup$pathway_id == pw]
-            if (length(desc) == 0) desc <- pw
-            lapply(rows, function(r) {
-                tibble(
-                    pathway_id  = pw,
-                    description = desc,
-                    contrast    = sub("visit", "", rownames(coef_tab)[r]),
-                    estimate    = round(coef_tab[r, "Estimate"], 4),
-                    se          = round(coef_tab[r, "Std. Error"], 4),
-                    ci_low      = round(coef_tab[r, "Estimate"] - 1.96 * coef_tab[r, "Std. Error"], 4),
-                    ci_high     = round(coef_tab[r, "Estimate"] + 1.96 * coef_tab[r, "Std. Error"], 4),
-                    pval        = round(coef_tab[r, p_col], 5)
-                )
-            }) %>% bind_rows()
-        })
-        res_tbl <- bind_rows(results)
-        if (nrow(res_tbl) == 0 || !"contrast" %in% names(res_tbl)) {
-            return(tibble(pathway_id=character(), description=character(),
-                          contrast=character(), estimate=numeric(), se=numeric(),
-                          ci_low=numeric(), ci_high=numeric(), pval=numeric(),
-                          qval=numeric(), sig=character()))
-        }
-        res_tbl %>%
-            group_by(contrast) %>%
-            mutate(qval = p.adjust(pval, method = "fdr")) %>%
-            ungroup() %>%
-            mutate(sig = case_when(
-                pval < 0.001 ~ "***",
-                pval < 0.01  ~ "**",
-                pval < 0.05  ~ "*",
-                TRUE         ~ ""
-            )) %>%
-            arrange(contrast, pval)
-    }
-
-    if (any(!is.na(df_log$UrineSodium))) {
-        cat("Running pathway LMM — adjusted for UrineSodium...\n")
-        res_urine <- run_lmm_cov(df_log, pathways_keep, "UrineSodium")
-        write.csv2(res_urine,
-                   "results/microbiome/pathways_beam/lmm_results_adj_urine.csv",
-                   row.names = FALSE)
-        cat(sprintf("  Significant (p < 0.05) — V4: %d | V5: %d\n",
-                    sum(res_urine$pval[res_urine$contrast == "V4"] < 0.05, na.rm = TRUE),
-                    sum(res_urine$pval[res_urine$contrast == "V5"] < 0.05, na.rm = TRUE)))
-    }
-
-    if (any(!is.na(df_log$noncompliant_days))) {
-        cat("Running pathway LMM — adjusted for noncompliant_days...\n")
-        res_caps <- run_lmm_cov(df_log, pathways_keep, "noncompliant_days")
-        write.csv2(res_caps,
-                   "results/microbiome/pathways_beam/lmm_results_adj_noncompliance.csv",
-                   row.names = FALSE)
-        cat(sprintf("  Significant (p < 0.05) — V4: %d | V5: %d\n",
-                    sum(res_caps$pval[res_caps$contrast == "V4"] < 0.05, na.rm = TRUE),
-                    sum(res_caps$pval[res_caps$contrast == "V5"] < 0.05, na.rm = TRUE)))
-    }
-
-    message("Compliance-adjusted pathway LMMs done.")
-} else {
-    message("Lab/intervention files not found — skipping compliance-adjusted models.")
-    message("  Expected: data/BEAM/lab_results.RDS, data/BEAM/intervention.RDS")
-}
+# No compliance covariates. Urine sodium measures the achieved dose (everyone
+# received the same salt load), so adjusting the visit effect for it would
+# remove the part of the effect that runs through sodium — the dose-response
+# analysis lives in 7a_linda_pathways_beam.R. Self-reported missed-capsule
+# days are not used: they don't track the urine sodium response.
 
 # ── Plot helpers ───────────────────────────────────────────────────────────────
 truncate_label <- function(x, n = 35) {
@@ -386,9 +280,9 @@ v5_down <- res_all %>% filter(contrast == "V5", pval < 0.05, estimate < 0) %>% a
 cat(sprintf("\nV4 vs V2 — increased: %d pathways, decreased: %d pathways\n", length(v4_up), length(v4_down)))
 cat(sprintf("V5 vs V2 — increased: %d pathways, decreased: %d pathways\n", length(v5_up), length(v5_down)))
 
-plot_group(v4_up,   "results/microbiome/pathways_beam/lmm_plots_V4_increased.pdf")
-plot_group(v4_down, "results/microbiome/pathways_beam/lmm_plots_V4_decreased.pdf")
-plot_group(v5_up,   "results/microbiome/pathways_beam/lmm_plots_V5_increased.pdf")
-plot_group(v5_down, "results/microbiome/pathways_beam/lmm_plots_V5_decreased.pdf")
+plot_group(v4_up,   "results/1_beamstudy/pathways/lmm_plots_V4_increased.pdf")
+plot_group(v4_down, "results/1_beamstudy/pathways/lmm_plots_V4_decreased.pdf")
+plot_group(v5_up,   "results/1_beamstudy/pathways/lmm_plots_V5_increased.pdf")
+plot_group(v5_down, "results/1_beamstudy/pathways/lmm_plots_V5_decreased.pdf")
 
-message("Done. Results and plots written to results/microbiome/pathways_beam/")
+message("Done. Results and plots written to results/1_beamstudy/pathways/")

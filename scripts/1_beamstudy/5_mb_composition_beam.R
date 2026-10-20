@@ -109,7 +109,7 @@ make_comp_plot <- function(mp_long, title_suffix = "species", n_top = 20) {
         theme_composition()
 }
 
-dir.create("results/microbiome/compositionalplots_beam", recursive = TRUE,
+dir.create("results/1_beamstudy/compositionalplots", recursive = TRUE,
            showWarnings = FALSE)
 
 # ── Load MetaPhlAn ─────────────────────────────────────────────────────────────
@@ -120,21 +120,21 @@ mp_species_long <- parse_metaphlan(mp_raw, "species")
 cat(sprintf("Species-level rows (placebo, V2/V4/V5): %d\n", nrow(mp_species_long)))
 
 (comp_species <- make_comp_plot(mp_species_long, "species"))
-ggsave("results/microbiome/compositionalplots_beam/speciescomp_by_visit.pdf",
+ggsave("results/1_beamstudy/compositionalplots/speciescomp_by_visit.pdf",
        comp_species, width = 7, height = 7)
 
 # ── Genus ──────────────────────────────────────────────────────────────────────
 mp_genus_long <- parse_metaphlan(mp_raw, "genus")
 
 (comp_genus <- make_comp_plot(mp_genus_long, "genus"))
-ggsave("results/microbiome/compositionalplots_beam/genuscomp_by_visit.pdf",
+ggsave("results/1_beamstudy/compositionalplots/genuscomp_by_visit.pdf",
        comp_genus, width = 7, height = 7)
 
 # ── Family ─────────────────────────────────────────────────────────────────────
 mp_family_long <- parse_metaphlan(mp_raw, "family")
 
 (comp_family <- make_comp_plot(mp_family_long, "family"))
-ggsave("results/microbiome/compositionalplots_beam/familycomp_by_visit.pdf",
+ggsave("results/1_beamstudy/compositionalplots/familycomp_by_visit.pdf",
        comp_family, width = 7, height = 7)
 
 # ── Per-sample stacked bar (individual-level view) ─────────────────────────────
@@ -181,11 +181,11 @@ make_individual_plot <- function(mp_long, title_suffix = "species", n_top = 15) 
 }
 
 (comp_species_ind <- make_individual_plot(mp_species_long, "species"))
-ggsave("results/microbiome/compositionalplots_beam/speciescomp_individual.pdf",
+ggsave("results/1_beamstudy/compositionalplots/speciescomp_individual.pdf",
        comp_species_ind, width = 14, height = 7)
 
 (comp_genus_ind <- make_individual_plot(mp_genus_long, "genus"))
-ggsave("results/microbiome/compositionalplots_beam/genuscomp_individual.pdf",
+ggsave("results/1_beamstudy/compositionalplots/genuscomp_individual.pdf",
        comp_genus_ind, width = 14, height = 7)
 
-message("Done. Plots written to results/microbiome/compositionalplots_beam/")
+message("Done. Plots written to results/1_beamstudy/compositionalplots/")

@@ -75,7 +75,7 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-out_dir <- "results/microbiome/linda_species_assembly"
+out_dir <- "results/3_saltbeam/linda_species_assembly"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 # ══════════════════════════════════════════════════════════════════════════════

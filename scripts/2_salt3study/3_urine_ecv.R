@@ -166,12 +166,12 @@ plot_lines <- function(data, var, ylab, title) {
 }
 
 save_plot <- function(plot, name, width = 9, height = 5) {
-  dir.create("results/urine_ecv", recursive = TRUE, showWarnings = FALSE)
-  ggsave(plot = plot, filename = str_c("results/urine_ecv/", name, ".pdf"),
+  dir.create("results/2_salt3study/urine_ecv", recursive = TRUE, showWarnings = FALSE)
+  ggsave(plot = plot, filename = str_c("results/2_salt3study/urine_ecv/", name, ".pdf"),
          width = width, height = height)
-  ggsave(plot = plot, filename = str_c("results/urine_ecv/", name, ".svg"),
+  ggsave(plot = plot, filename = str_c("results/2_salt3study/urine_ecv/", name, ".svg"),
          width = width, height = height)
-  ggsave(plot = plot, filename = str_c("results/urine_ecv/", name, ".png"),
+  ggsave(plot = plot, filename = str_c("results/2_salt3study/urine_ecv/", name, ".png"),
          width = width, height = height, dpi = 300)
 }
 
@@ -244,8 +244,8 @@ lmm_summary <- tibble(
   ) %>%
   select(-lmm)
 
-dir.create("results/urine_ecv", recursive = TRUE, showWarnings = FALSE)
-write.csv2(lmm_summary, "results/urine_ecv/lmm_pvalues_summary.csv", row.names = FALSE)
+dir.create("results/2_salt3study/urine_ecv", recursive = TRUE, showWarnings = FALSE)
+write.csv2(lmm_summary, "results/2_salt3study/urine_ecv/lmm_pvalues_summary.csv", row.names = FALSE)
 print(lmm_summary)
 
 # ECV / BIA — Boxplots ----
@@ -319,4 +319,4 @@ save_plot(p_prot_line, "proteinuria_lines")
                             "eGFR (ml/min/1.73m²)", "Estimated GFR"))
 save_plot(p_egfr_line, "egfr_lines")
 
-message("Done. Plots and summary table saved to results/urine_ecv/")
+message("Done. Plots and summary table saved to results/2_salt3study/urine_ecv/")

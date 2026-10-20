@@ -20,14 +20,24 @@
 # SALT-3 Healthy: low = LSD, high = HSD
 # BEAM Placebo:   low = V2,  high = V4
 #
-# BP outcomes: office SBP, DBP, MAP; 24h ABPM SBP, DBP, MAP; PWV (SALT-3 only)
-# FDR (BH) is applied within each BP outcome x study (incl. Pooled) combination,
+# Outcomes: office SBP, DBP, MAP; 24h ABPM SBP, DBP, MAP; PWV (SALT-3 only);
+# eGFR; 24h urinary sodium excretion; BIA volume status — total/extracellular/
+# intracellular body water, overhydration (SALT-3 only; BEAM has no BIA).
+# BIA readings below a bcmquality QC threshold are set to NA before taking the
+# delta. BEAM's UrineSodium is a concentration (mmol/L) in the source data,
+# converted to a 24h total (mmol) via its 24h urine volume so it's comparable
+# to SALT-3's ur24_sodium (already a mmol/24h total).
+# Neurohormonal / vascular biomarkers (SALT-3 only): renin, aldosterone,
+# copeptin, endothelin-1 (plasma, urine), cGMP (plasma, urine),
+# 3-nitrotyrosine, thrombospondin-1 — response taken as log2(HSD / LSD).
+# FDR (BH) is applied within each outcome x study (incl. Pooled) combination,
 # across the meta-analysis-significant species tested.
 
 library(tidyverse)
 library(ggthemes)
 library(ggpubr)
 library(ggsci)
+library(readxl)
 library(ComplexHeatmap)
 library(circlize)
 
@@ -82,13 +92,13 @@ fmt_p <- Vectorize(function(p) {
     format(round(p, 3), nsmall = 3)
 })
 
-dir.create("results/microbiome/bp_microbiome_metasig", recursive = TRUE, showWarnings = FALSE)
+dir.create("results/3_saltbeam/bp_microbiome_metasig", recursive = TRUE, showWarnings = FALSE)
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 1 — SPECIES SIGNIFICANT IN THE META-ANALYSIS (PRIMARY, pval < 0.05)
 # ══════════════════════════════════════════════════════════════════════════════
 
-meta_res <- read_csv2("results/microbiome/combined/linda_metaanalysis.csv",
+meta_res <- read_csv2("results/3_saltbeam/combined/linda_metaanalysis.csv",
                        show_col_types = FALSE)
 
 meta_sig <- meta_res %>% filter(pval < 0.05)
@@ -129,6 +139,59 @@ bp_salt_wide <- readRDS("data/processed_data/SALT3_long_bp.rds") %>%
         delta_PWV      = PWV_HSD      - PWV_LSD
     )
 
+# Kidney function, 24h urinary sodium, BIA volume status: delta = HSD − LSD.
+# BIA columns are blanked out below a quality threshold (bcmquality < 70,
+# the Fresenius BCM's own measurement-quality score) before the delta is
+# taken, since an unreliable reading at either visit invalidates the delta.
+bcm_qc_thr <- 70
+labs_salt_wide <- readRDS("data/processed_data/SALT3_long_labs.rds") %>%
+    filter(visit %in% c("LSD", "HSD")) %>%
+    mutate(across(c(total_body_water, extracellular_water, intracellular_water, overhydratation),
+                  ~ ifelse(!is.na(bcmquality) & bcmquality < bcm_qc_thr, NA_real_, .))) %>%
+    select(participant_id, visit, eGFR, ur24_sodium,
+           total_body_water, extracellular_water, intracellular_water, overhydratation) %>%
+    pivot_wider(names_from = visit,
+                values_from = c(eGFR, ur24_sodium, total_body_water,
+                                 extracellular_water, intracellular_water, overhydratation)) %>%
+    transmute(
+        participant_id,
+        delta_eGFR = eGFR_HSD              - eGFR_LSD,
+        delta_una  = ur24_sodium_HSD       - ur24_sodium_LSD,
+        delta_tbw  = total_body_water_HSD  - total_body_water_LSD,
+        delta_ecw  = extracellular_water_HSD - extracellular_water_LSD,
+        delta_icw  = intracellular_water_HSD - intracellular_water_LSD,
+        delta_ohyd = overhydratation_HSD    - overhydratation_LSD
+    )
+
+# Neurohormonal / vascular biomarkers (RAAS, copeptin, endothelial markers),
+# SALT-3 only. The "-LOD door 2" version of the biomarker sheet is used: same
+# values as the 2025 sheet, but numeric throughout with below-LOD readings set
+# to LOD/2, so every value is > 0 and a log ratio is always defined. Response
+# = log2(HSD / LSD) rather than a raw difference, since these markers span
+# orders of magnitude between participants (e.g. renin suppression is
+# multiplicative).
+biomarkers_salt <- read_excel("data/SALT/dataset biomarkers compleet -LOD door 2 (MK).xlsx") %>%
+    rename(participant_id = `Participant Id`) %>%
+    filter(!is.na(participant_id)) %>%
+    mutate(participant_id = paste0("SALT3_", str_pad(participant_id, 3, pad = "0")))
+
+biomarker_vars <- c(renin        = "renine",
+                    aldosterone  = "aldosterone",
+                    copeptin     = "copeptin",
+                    et1_pla      = "endothelin.1_pla",
+                    et1_uri      = "endothelin.1_uri",
+                    cgmp_pla     = "cGMP_pla",
+                    cgmp_uri     = "cGMP_uri",
+                    nitrotyr     = "3.nitrostyrosine",
+                    tsp1         = "thrombospondine.1")
+
+biomarkers_salt_wide <- biomarkers_salt %>% select(participant_id)
+for (nm in names(biomarker_vars)) {
+    v <- biomarker_vars[[nm]]
+    biomarkers_salt_wide[[paste0("delta_", nm)]] <-
+        log2(biomarkers_salt[[paste0("hs_", v)]] / biomarkers_salt[[paste0("ls_", v)]])
+}
+
 # Baseline microbiome (LSD)
 mp_salt_raw <- read_tsv("data/processed_data/metaphlan_salt.txt",
                         show_col_types = FALSE)
@@ -147,6 +210,8 @@ mp_salt_raw_abund <- mp_salt_raw %>%
 mp_salt <- log_transform_wide(mp_salt_raw_abund, "participant_id")
 
 salt_wide <- bp_salt_wide %>%
+    left_join(labs_salt_wide, by = "participant_id") %>%
+    left_join(biomarkers_salt_wide, by = "participant_id") %>%
     inner_join(demo_salt, by = "participant_id") %>%
     inner_join(mp_salt,   by = "participant_id") %>%
     mutate(study = "SALT-3")
@@ -191,9 +256,42 @@ bp_abpm_beam <- readRDS("data/BEAM/abpm_total.RDS") %>%
         delta_abpm_map = abpm_map_V4 - abpm_map_V2
     )
 
+# Kidney function + 24h urinary sodium (V2 -> V4), for comparability with
+# SALT-3. lab_results$UrineSodium is a concentration (mmol/L); multiplied by
+# the 24h urine volume (urinesamples$Volume, mL) to get a total mmol/24h
+# excretion, matching SALT-3's ur24_sodium. No BIA data exists for BEAM.
+lab_beam <- readRDS("data/BEAM/lab_results.RDS") %>%
+    filter(visit %in% c("V2", "V4")) %>%
+    rename(participant_id = ID) %>%
+    select(participant_id, visit, eGFR = GFR, urine_na_conc = UrineSodium)
+
+vol_beam <- readRDS("data/BEAM/urinesamples.RDS") %>%
+    filter(visit %in% c("V2", "V4")) %>%
+    rename(participant_id = ID) %>%
+    select(participant_id, visit, Volume)
+
+labs_beam_wide <- lab_beam %>%
+    inner_join(vol_beam, by = c("participant_id", "visit")) %>%
+    mutate(ur24_sodium = urine_na_conc * Volume / 1000) %>%
+    select(participant_id, visit, eGFR, ur24_sodium) %>%
+    pivot_wider(names_from = visit, values_from = c(eGFR, ur24_sodium)) %>%
+    transmute(
+        participant_id,
+        delta_eGFR = eGFR_V4       - eGFR_V2,
+        delta_una  = ur24_sodium_V4 - ur24_sodium_V2,
+        delta_tbw  = NA_real_,
+        delta_ecw  = NA_real_,
+        delta_icw  = NA_real_,
+        delta_ohyd = NA_real_
+    )
+
 bp_beam_wide <- bp_office_beam %>%
     left_join(bp_abpm_beam, by = "participant_id") %>%
+    left_join(labs_beam_wide, by = "participant_id") %>%
     mutate(delta_PWV = NA_real_)
+
+# No neurohormonal / vascular biomarkers were measured in BEAM
+for (nm in names(biomarker_vars)) bp_beam_wide[[paste0("delta_", nm)]] <- NA_real_
 
 # Baseline microbiome (V2)
 mp_beam_raw <- read_tsv("data/processed_data/metaphlan_beam.txt",
@@ -223,7 +321,9 @@ cat(sprintf("BEAM Placebo   — %d participants\n", nrow(beam_wide)))
 # ══════════════════════════════════════════════════════════════════════════════
 
 delta_cols <- c("delta_sys_bp", "delta_dia_bp", "delta_MAP",
-                "delta_abpm_sys", "delta_abpm_dia", "delta_abpm_map", "delta_PWV")
+                "delta_abpm_sys", "delta_abpm_dia", "delta_abpm_map", "delta_PWV",
+                "delta_eGFR", "delta_una", "delta_tbw", "delta_ecw", "delta_icw", "delta_ohyd",
+                paste0("delta_", names(biomarker_vars)))
 meta_cols  <- c("participant_id", "study", "Age", "sex")
 
 species_avail <- intersect(species_sig, intersect(names(mp_salt), names(mp_beam)))
@@ -263,10 +363,30 @@ bp_outcomes <- list(
     delta_abpm_sys = "Δ24h SBP (ABPM, mmHg)",
     delta_abpm_dia = "Δ24h DBP (ABPM, mmHg)",
     delta_abpm_map = "Δ24h MAP (ABPM, mmHg)",
-    delta_PWV      = "ΔPWV (m/s)"
+    delta_PWV      = "ΔPWV (m/s)",
+    delta_eGFR     = "ΔeGFR (mL/min/1.73m²)",
+    delta_una      = "Δ24h urinary Na (mmol/24h)",
+    delta_tbw      = "ΔTotal body water (L)",
+    delta_ecw      = "ΔExtracellular water (L)",
+    delta_icw      = "ΔIntracellular water (L)",
+    delta_ohyd     = "ΔOverhydration (L)",
+    delta_renin       = "Renin (log2 HSD/LSD)",
+    delta_aldosterone = "Aldosterone (log2 HSD/LSD)",
+    delta_copeptin    = "Copeptin (log2 HSD/LSD)",
+    delta_et1_pla     = "Endothelin-1, plasma (log2 HSD/LSD)",
+    delta_et1_uri     = "Endothelin-1, urine (log2 HSD/LSD)",
+    delta_cgmp_pla    = "cGMP, plasma (log2 HSD/LSD)",
+    delta_cgmp_uri    = "cGMP, urine (log2 HSD/LSD)",
+    delta_nitrotyr    = "3-Nitrotyrosine (log2 HSD/LSD)",
+    delta_tsp1        = "Thrombospondin-1 (log2 HSD/LSD)"
 )
 
-min_n <- 10
+# SALT-3's Healthy, microbiome-matched arm is only 10 people, so a min_n of
+# 10 requires zero missingness to test anything at all — it silently drops
+# PWV (7/10 non-missing) from every SALT-3 and Pooled heatmap. Lowered to 7
+# so outcomes with a little missingness still get tested; correlations at
+# n = 7-9 are noisy and should be read as such.
+min_n <- 7
 all_results <- list()
 
 for (bp_var in names(bp_outcomes)) {
@@ -313,14 +433,14 @@ for (bp_var in names(bp_outcomes)) {
 
     all_results[[bp_var]] <- res
     write.csv2(res,
-               sprintf("results/microbiome/bp_microbiome_metasig/spearman_%s.csv", bp_var),
+               sprintf("results/3_saltbeam/bp_microbiome_metasig/spearman_%s.csv", bp_var),
                row.names = FALSE)
     cat(sprintf("  Saved spearman_%s.csv — %d tests, %d significant (p<0.05)\n",
                 bp_var, nrow(res), sum(res$pval < 0.05, na.rm = TRUE)))
 }
 
 res_combined <- bind_rows(all_results)
-write.csv2(res_combined, "results/microbiome/bp_microbiome_metasig/spearman_all_outcomes.csv",
+write.csv2(res_combined, "results/3_saltbeam/bp_microbiome_metasig/spearman_all_outcomes.csv",
            row.names = FALSE)
 cat(sprintf("\nSaved spearman_all_outcomes.csv — %d rows total\n", nrow(res_combined)))
 
@@ -382,7 +502,7 @@ for (bp_var in names(all_results)) {
     if (length(plist) > 0) {
         arrange_and_save(
             plist,
-            sprintf("results/microbiome/bp_microbiome_metasig/scatter_%s.pdf", bp_var)
+            sprintf("results/3_saltbeam/bp_microbiome_metasig/scatter_%s.pdf", bp_var)
         )
     }
 }
@@ -398,7 +518,7 @@ for (bp_var in names(all_results)) {
 sp_order_ht <- meta_sig %>% filter(species %in% species_avail) %>% pull(species)
 col_fun     <- colorRamp2(c(-1, 0, 1), c("#2166AC", "white", "#B2182B"))
 
-build_bp_heatmap <- function(res_study, outcomes, filename, title, width) {
+build_bp_heatmap <- function(res_study, outcomes, filename, title, width, groups = NULL) {
     outcomes_ht <- outcomes[outcomes %in% unique(res_study$bp_outcome)]
 
     rho_mat <- res_study %>%
@@ -415,6 +535,16 @@ build_bp_heatmap <- function(res_study, outcomes, filename, title, width) {
         as.matrix()
     pval_mat <- pval_mat[sp_order_ht, outcomes_ht, drop = FALSE]
 
+    # Domain grouping (e.g. "Blood pressure" vs. "Renal / volume") splits the
+    # columns into visually separated blocks within the same heatmap, each
+    # labelled, instead of needing a separate heatmap per domain.
+    # Levels restricted to domains actually present, so a domain with no
+    # tested outcomes in this study (e.g. biomarkers in BEAM) leaves no
+    # empty slice behind.
+    col_split <- if (!is.null(groups)) {
+        factor(groups[outcomes_ht], levels = intersect(unique(groups), groups[outcomes_ht]))
+    } else NULL
+
     rownames(rho_mat) <- tax_lookup[rownames(rho_mat)]
     colnames(rho_mat) <- unlist(bp_outcomes[colnames(rho_mat)])
 
@@ -425,6 +555,7 @@ build_bp_heatmap <- function(res_study, outcomes, filename, title, width) {
         na_col            = "grey90",
         cluster_rows      = FALSE,
         cluster_columns   = FALSE,
+        column_split      = col_split,
         row_names_side    = "left",
         row_names_gp      = gpar(fontface = "italic", fontsize = 9),
         column_names_gp   = gpar(fontsize = 9),
@@ -436,37 +567,56 @@ build_bp_heatmap <- function(res_study, outcomes, filename, title, width) {
                 grid.text("*", x, y, gp = gpar(fontsize = 14, fontface = "bold"))
             }
         },
-        column_title = title,
+        column_title = if (is.null(groups)) title else "%s",
         heatmap_legend_param = list(at = c(-1, -0.5, 0, 0.5, 1))
     )
 
-    cairo_pdf(sprintf("results/microbiome/bp_microbiome_metasig/%s.pdf", filename),
+    cairo_pdf(sprintf("results/3_saltbeam/bp_microbiome_metasig/%s.pdf", filename),
               width = width, height = 6.5)
-    draw(ht, padding = unit(c(10, 10, 10, 10), "mm"))
+    if (is.null(groups)) {
+        draw(ht, padding = unit(c(10, 10, 10, 10), "mm"))
+    } else {
+        draw(ht, column_title = title, padding = unit(c(10, 10, 10, 10), "mm"))
+    }
     dev.off()
     cat(sprintf("\nSaved %s.pdf\n", filename))
 }
 
-heatmap_outcomes <- c("delta_sys_bp", "delta_dia_bp", "delta_MAP",
-                      "delta_abpm_sys", "delta_abpm_dia", "delta_abpm_map")
-office_outcomes <- c("delta_sys_bp", "delta_dia_bp", "delta_MAP")
+bp_domain_outcomes    <- c("delta_sys_bp", "delta_dia_bp", "delta_MAP",
+                          "delta_abpm_sys", "delta_abpm_dia", "delta_abpm_map",
+                          "delta_PWV")
+office_outcomes       <- c("delta_sys_bp", "delta_dia_bp", "delta_MAP")
+renal_domain_outcomes <- c("delta_eGFR", "delta_una",
+                          "delta_tbw", "delta_ecw", "delta_icw", "delta_ohyd")
+hormone_domain_outcomes <- paste0("delta_", names(biomarker_vars))
+
+heatmap_outcomes <- c(bp_domain_outcomes, renal_domain_outcomes, hormone_domain_outcomes)
+outcome_domain <- setNames(
+    c(rep("Blood pressure", length(bp_domain_outcomes)),
+      rep("Renal / volume", length(renal_domain_outcomes)),
+      rep("Neurohormonal / vascular", length(hormone_domain_outcomes))),
+    heatmap_outcomes
+)
 
 res_salt3 <- res_combined %>% filter(study == "SALT-3")
 build_bp_heatmap(res_salt3, heatmap_outcomes, "heatmap_salt3_spearman",
-                 "Baseline abundance vs. ΔBP (SALT-3)", width = 12)
+                 "Baseline abundance vs. ΔBP, renal/volume & neurohormonal outcomes (SALT-3)",
+                 width = 13, groups = outcome_domain)
 build_bp_heatmap(res_salt3, office_outcomes, "heatmap_salt3_spearman_office",
                  "Baseline abundance vs. Δoffice BP (SALT-3)", width = 6.5)
 
 res_beam <- res_combined %>% filter(study == "BEAM")
 build_bp_heatmap(res_beam, heatmap_outcomes, "heatmap_beam_spearman",
-                 "Baseline abundance vs. ΔBP (BEAM)", width = 12)
+                 "Baseline abundance vs. ΔBP & renal/volume outcomes (BEAM)",
+                 width = 10, groups = outcome_domain)
 build_bp_heatmap(res_beam, office_outcomes, "heatmap_beam_spearman_office",
                  "Baseline abundance vs. Δoffice BP (BEAM)", width = 6.5)
 
 res_pooled <- res_combined %>% filter(study == "Pooled")
 build_bp_heatmap(res_pooled, heatmap_outcomes, "heatmap_pooled_spearman",
-                 "Baseline abundance vs. ΔBP (Pooled)", width = 12)
+                 "Baseline abundance vs. ΔBP, renal/volume & neurohormonal outcomes (Pooled)",
+                 width = 13, groups = outcome_domain)
 build_bp_heatmap(res_pooled, office_outcomes, "heatmap_pooled_spearman_office",
                  "Baseline abundance vs. Δoffice BP (Pooled)", width = 6.5)
 
-message("\nDone. Results written to results/microbiome/bp_microbiome_metasig/")
+message("\nDone. Results written to results/3_saltbeam/bp_microbiome_metasig/")

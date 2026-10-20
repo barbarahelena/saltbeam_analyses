@@ -134,25 +134,17 @@ df_clr <- df_all %>%
     select(-all_of(all_species_cols)) %>%
     left_join(mp_species_clr, by = "sample_id")
 
-# ── Join compliance covariates ─────────────────────────────────────────────────
-labs <- readRDS("data/processed_data/SALT3_long_labs.rds") %>%
-    filter(visit %in% c("HSD", "LSD")) %>%
-    select(sample_id, ur24_sodium, feces_bristol)
+# No covariates: 24h urine sodium is deliberately not adjusted for (HSD vs LSD
+# *is* the sodium contrast, so adjusting for achieved sodium would remove most
+# of the diet effect; the dose-response analysis lives in 4a_linda_microbes.R).
 
-df_clr <- df_clr %>% left_join(labs, by = "sample_id")
-
-cat(sprintf("Urine sodium available: %d / %d\n",
-            sum(!is.na(df_clr$ur24_sodium)), nrow(df_clr)))
-cat(sprintf("Bristol stool scale available: %d / %d\n",
-            sum(!is.na(df_clr$feces_bristol)), nrow(df_clr)))
-
-dir.create("results/microbiome/lmm", recursive = TRUE, showWarnings = FALSE)
+dir.create("results/2_salt3study/lmm", recursive = TRUE, showWarnings = FALSE)
 
 p_col <- "Pr(>|t|)"
 
 # ══════════════════════════════════════════════════════════════════════════════
 # LMM — ALL PARTICIPANTS
-# Model: y ~ visit + ur24_sodium + feces_bristol + (1|participant_id)
+# Model: y ~ visit + (1|participant_id)
 # ══════════════════════════════════════════════════════════════════════════════
 
 cat("\nRunning LMM — all participants...\n")
@@ -161,7 +153,7 @@ lmm_all <- list()
 for (sp in species_keep) {
     df_clr$y <- df_clr[[sp]]
     fit <- tryCatch(
-        suppressWarnings(lmer(y ~ visit + ur24_sodium + feces_bristol + (1 | participant_id),
+        suppressWarnings(lmer(y ~ visit + (1 | participant_id),
                               data = df_clr, REML = FALSE)),
         error = function(e) NULL
     )
@@ -187,7 +179,7 @@ res_all <- bind_rows(lmm_all) %>%
                             pval < 0.05 ~ "*", TRUE ~ "")) %>%
     arrange(pval)
 
-write.csv2(res_all, "results/microbiome/lmm/lmm_results_all.csv", row.names = FALSE)
+write.csv2(res_all, "results/2_salt3study/lmm/lmm_results_all.csv", row.names = FALSE)
 cat(sprintf("Saved lmm_results_all.csv — %d species, %d significant (p<0.05)\n",
             nrow(res_all), sum(res_all$pval < 0.05)))
 
@@ -202,7 +194,7 @@ lmm_ge60 <- list()
 for (sp in species_keep_subgroup) {
     df_ge60$y <- df_ge60[[sp]]
     fit <- tryCatch(
-        suppressWarnings(lmer(y ~ visit + ur24_sodium + feces_bristol + (1 | participant_id),
+        suppressWarnings(lmer(y ~ visit + (1 | participant_id),
                               data = df_ge60, REML = FALSE)),
         error = function(e) NULL
     )
@@ -228,7 +220,7 @@ res_ge60 <- bind_rows(lmm_ge60) %>%
                             pval < 0.05 ~ "*", TRUE ~ "")) %>%
     arrange(pval)
 
-write.csv2(res_ge60, "results/microbiome/lmm/lmm_results_egfr_ge60.csv", row.names = FALSE)
+write.csv2(res_ge60, "results/2_salt3study/lmm/lmm_results_egfr_ge60.csv", row.names = FALSE)
 cat(sprintf("Saved lmm_results_egfr_ge60.csv — %d species, %d significant\n",
             nrow(res_ge60), sum(res_ge60$pval < 0.05)))
 
@@ -243,7 +235,7 @@ lmm_lt60 <- list()
 for (sp in species_keep_subgroup) {
     df_lt60$y <- df_lt60[[sp]]
     fit <- tryCatch(
-        suppressWarnings(lmer(y ~ visit + ur24_sodium + feces_bristol + (1 | participant_id),
+        suppressWarnings(lmer(y ~ visit + (1 | participant_id),
                               data = df_lt60, REML = FALSE)),
         error = function(e) NULL
     )
@@ -269,7 +261,7 @@ res_lt60 <- bind_rows(lmm_lt60) %>%
                             pval < 0.05 ~ "*", TRUE ~ "")) %>%
     arrange(pval)
 
-write.csv2(res_lt60, "results/microbiome/lmm/lmm_results_egfr_lt60.csv", row.names = FALSE)
+write.csv2(res_lt60, "results/2_salt3study/lmm/lmm_results_egfr_lt60.csv", row.names = FALSE)
 cat(sprintf("Saved lmm_results_egfr_lt60.csv — %d species, %d significant\n",
             nrow(res_lt60), sum(res_lt60$pval < 0.05)))
 
@@ -314,22 +306,22 @@ save_plots <- function(res_sub, df_sub, filename) {
 all_up   <- res_all %>% filter(pval < 0.05, estimate > 0) %>% arrange(pval)
 all_down <- res_all %>% filter(pval < 0.05, estimate < 0) %>% arrange(pval)
 cat(sprintf("\nAll — increased: %d, decreased: %d\n", nrow(all_up), nrow(all_down)))
-save_plots(all_up,   df_clr,     "results/microbiome/lmm/lmm_plots_all_increased.pdf")
-save_plots(all_down, df_clr,     "results/microbiome/lmm/lmm_plots_all_decreased.pdf")
+save_plots(all_up,   df_clr,     "results/2_salt3study/lmm/lmm_plots_all_increased.pdf")
+save_plots(all_down, df_clr,     "results/2_salt3study/lmm/lmm_plots_all_decreased.pdf")
 
 # eGFR ≥60 ml/min
 ge60_up   <- res_ge60 %>% filter(pval < 0.05, estimate > 0) %>% arrange(pval)
 ge60_down <- res_ge60 %>% filter(pval < 0.05, estimate < 0) %>% arrange(pval)
 cat(sprintf("eGFR ≥60 ml/min — increased: %d, decreased: %d\n", nrow(ge60_up), nrow(ge60_down)))
-save_plots(ge60_up,   df_ge60, "results/microbiome/lmm/lmm_plots_egfr_ge60_increased.pdf")
-save_plots(ge60_down, df_ge60, "results/microbiome/lmm/lmm_plots_egfr_ge60_decreased.pdf")
+save_plots(ge60_up,   df_ge60, "results/2_salt3study/lmm/lmm_plots_egfr_ge60_increased.pdf")
+save_plots(ge60_down, df_ge60, "results/2_salt3study/lmm/lmm_plots_egfr_ge60_decreased.pdf")
 
 # eGFR <60 ml/min
 lt60_up   <- res_lt60 %>% filter(pval < 0.05, estimate > 0) %>% arrange(pval)
 lt60_down <- res_lt60 %>% filter(pval < 0.05, estimate < 0) %>% arrange(pval)
 cat(sprintf("eGFR <60 ml/min — increased: %d, decreased: %d\n", nrow(lt60_up), nrow(lt60_down)))
-save_plots(lt60_up,   df_lt60, "results/microbiome/lmm/lmm_plots_egfr_lt60_increased.pdf")
-save_plots(lt60_down, df_lt60, "results/microbiome/lmm/lmm_plots_egfr_lt60_decreased.pdf")
+save_plots(lt60_up,   df_lt60, "results/2_salt3study/lmm/lmm_plots_egfr_lt60_increased.pdf")
+save_plots(lt60_down, df_lt60, "results/2_salt3study/lmm/lmm_plots_egfr_lt60_decreased.pdf")
 
 # ══════════════════════════════════════════════════════════════════════════════
 # LACTOBACILLUS TARGETED ANALYSIS
@@ -346,7 +338,7 @@ lmm_lacto <- list()
 for (sp in lacto_cols) {
     df_clr$y <- df_clr[[sp]]
     fit <- tryCatch(
-        suppressWarnings(lmer(y ~ visit + ur24_sodium + feces_bristol + (1 | participant_id),
+        suppressWarnings(lmer(y ~ visit + (1 | participant_id),
                               data = df_clr, REML = FALSE)),
         error = function(e) NULL
     )
@@ -370,7 +362,7 @@ res_lacto <- bind_rows(lmm_lacto) %>%
     mutate(qval = p.adjust(pval, method = "fdr")) %>%
     arrange(pval)
 
-write.csv2(res_lacto, "results/microbiome/lmm/lmm_results_lactobacillus.csv", row.names = FALSE)
+write.csv2(res_lacto, "results/2_salt3study/lmm/lmm_results_lactobacillus.csv", row.names = FALSE)
 cat(sprintf("Saved lmm_results_lactobacillus.csv — %d significant\n",
             sum(res_lacto$pval < 0.05, na.rm = TRUE)))
 
@@ -381,7 +373,7 @@ if (nrow(sig_lacto) > 0) {
                          df_clr, sig_lacto$pval[i], sig_lacto$qval[i]))
     n  <- length(plist_lacto); nc <- min(3, n); nr <- ceiling(n / nc)
     pl <- ggarrange(plotlist = plist_lacto, labels = LETTERS[seq_len(n)], nrow = nr, ncol = nc)
-    ggsave(pl, filename = "results/microbiome/lmm/lmm_plots_lactobacillus.pdf",
+    ggsave(pl, filename = "results/2_salt3study/lmm/lmm_plots_lactobacillus.pdf",
            width = nc * 3.5, height = nr * 3.5, limitsize = FALSE, device = cairo_pdf)
     message(sprintf("Saved %d Lactobacillus plots", nrow(sig_lacto)))
 } else {

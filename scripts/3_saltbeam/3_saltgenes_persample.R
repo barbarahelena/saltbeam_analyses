@@ -12,9 +12,9 @@
 # once per analysis, across all tested genes.
 #
 # Run in three stages, same convention as 1a_linda_metaanalysis.R:
-#   1. SALT-3 only  — y ~ salt_condition + (1|participant_id)  -> results/microbiome/saltgenes
-#   2. BEAM only    — y ~ salt_condition + (1|participant_id)  -> results/microbiome/saltgenes_beam
-#   3. Pooled       — y ~ salt_condition + study + (1|participant_id) -> results/microbiome/combined
+#   1. SALT-3 only  — y ~ salt_condition + (1|participant_id)  -> results/3_saltbeam/saltgenes
+#   2. BEAM only    — y ~ salt_condition + (1|participant_id)  -> results/3_saltbeam/saltgenes_beam
+#   3. Pooled       — y ~ salt_condition + study + (1|participant_id) -> results/3_saltbeam/combined
 
 library(tidyverse)
 library(ggthemes)
@@ -60,9 +60,9 @@ fmt_p <- function(p) {
 
 cond_colors <- c("low" = "#1F77B4FF", "high" = "#FF7F0EFF")
 
-dir.create("results/microbiome/saltgenes",      recursive = TRUE, showWarnings = FALSE)
-dir.create("results/microbiome/saltgenes_beam", recursive = TRUE, showWarnings = FALSE)
-dir.create("results/microbiome/combined",       recursive = TRUE, showWarnings = FALSE)
+dir.create("results/3_saltbeam/saltgenes",      recursive = TRUE, showWarnings = FALSE)
+dir.create("results/3_saltbeam/saltgenes_beam", recursive = TRUE, showWarnings = FALSE)
+dir.create("results/3_saltbeam/combined",       recursive = TRUE, showWarnings = FALSE)
 
 # ══════════════════════════════════════════════════════════════════════════════
 # DATA LOADING
@@ -280,12 +280,12 @@ run_gene_lmm_analysis <- function(df, out_dir, label, include_study) {
 
 res_salt3 <- run_gene_lmm_analysis(
     df_log %>% filter(study == "SALT3"),
-    "results/microbiome/saltgenes", "SALT-3", include_study = FALSE
+    "results/3_saltbeam/saltgenes", "SALT-3", include_study = FALSE
 )
 
 res_beam <- run_gene_lmm_analysis(
     df_log %>% filter(study == "BEAM"),
-    "results/microbiome/saltgenes_beam", "BEAM", include_study = FALSE
+    "results/3_saltbeam/saltgenes_beam", "BEAM", include_study = FALSE
 )
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -293,7 +293,7 @@ res_beam <- run_gene_lmm_analysis(
 # ══════════════════════════════════════════════════════════════════════════════
 
 res_all <- run_gene_lmm_analysis(
-    df_log, "results/microbiome/combined", "Pooled", include_study = TRUE
+    df_log, "results/3_saltbeam/combined", "Pooled", include_study = TRUE
 )
 
-message("\nDone. Per-study outputs written to results/microbiome/saltgenes(_beam)/, pooled outputs to results/microbiome/combined/")
+message("\nDone. Per-study outputs written to results/3_saltbeam/saltgenes(_beam)/, pooled outputs to results/3_saltbeam/combined/")

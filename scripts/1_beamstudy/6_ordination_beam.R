@@ -77,13 +77,32 @@ meta <- tibble(sample_id = rownames(mat_full)) %>%
            visit %in% c("V2", "V4", "V5")) %>%
     left_join(demo_wide, by = "participant_id")
 
-# Urine sodium (compliance marker) — same source used for the LMM covariate model
+# 24h urine sodium = achieved sodium dose (everyone received the same salt load,
+# so it mainly reflects compliance). Used as the exposure of a dose-response
+# test below, not as a PERMANOVA covariate: adjusting the visit effect for it
+# would remove the part of the effect that runs through sodium.
+# lab_results$UrineSodium is a concentration (mmol/L); multiplied by the 24h
+# urine volume (urinesamples$Volume, mL) to get a total mmol/24h excretion,
+# matching SALT-3's ur24_sodium.
 beam_labs <- readRDS("data/BEAM/lab_results.RDS") %>%
-    rename(participant_id = ID) %>%
-    select(participant_id, visit, UrineSodium)
+    left_join(readRDS("data/BEAM/urinesamples.RDS") %>% select(ID, visit, urine_volume = Volume),
+              by = c("ID", "visit")) %>%
+    transmute(participant_id = ID, visit, ur24_sodium = UrineSodium * urine_volume / 1000)
 meta <- meta %>%
     left_join(beam_labs, by = c("participant_id", "visit")) %>%
     mutate(visit = factor(visit, levels = c("V2", "V4", "V5")))
+
+# Paired / repeated-measures PERMANOVAs (permutations restricted within
+# participant via strata) only use participants with all compared visits: a
+# participant missing a visit has no within-person contrast. n is reported
+# as participants, not samples.
+complete_participants <- function(m, visits) {
+    m %>%
+        filter(visit %in% visits) %>%
+        group_by(participant_id) %>%
+        filter(all(visits %in% visit)) %>%
+        ungroup()
+}
 
 mat <- mat_full[meta$sample_id, ]
 
@@ -92,7 +111,7 @@ cat(sprintf("Samples: %d  |  Participants: %d\n",
 cat("Samples per visit:\n")
 print(table(meta$visit))
 
-dir.create("results/microbiome/betadiversity_beam", recursive = TRUE, showWarnings = FALSE)
+dir.create("results/1_beamstudy/betadiversity", recursive = TRUE, showWarnings = FALSE)
 
 # ── Bray-Curtis PCoA ──────────────────────────────────────────────────────────
 bray   <- vegdist(mat, method = "bray")
@@ -112,29 +131,16 @@ p_perm   <- perm_all["visit", "Pr(>F)"]
 cat(sprintf("\nPERMANOVA — overall visit effect: R2 = %.3f, p = %s\n",
             perm_all["visit", "R2"], fmt_p(p_perm)))
 
-# ── PERMANOVA adjusted for urine sodium (compliance) ───────────────────────────
-meta_urine <- meta %>% filter(!is.na(UrineSodium))
-mat_urine  <- mat[meta_urine$sample_id, ]
-bray_urine <- vegdist(mat_urine, method = "bray")
-
-set.seed(1234)
-perm_urine    <- adonis2(bray_urine ~ visit + UrineSodium, data = meta_urine,
-                         strata = meta_urine$participant_id, by = "term")
-p_perm_urine  <- perm_urine["visit", "Pr(>F)"]
-r2_perm_urine <- perm_urine["visit", "R2"]
-cat(sprintf("PERMANOVA — overall visit effect, adjusted for urine sodium (n=%d): R2 = %.3f, p = %s\n",
-            nrow(meta_urine), r2_perm_urine, fmt_p(p_perm_urine)))
-
-# Pairwise PERMANOVA (V2 vs V4, V2 vs V5, V4 vs V5)
+# Pairwise PERMANOVA (V2 vs V4, V2 vs V5, V4 vs V5) — complete pairs only
 run_pairwise_perm <- function(vis_a, vis_b) {
-    idx  <- meta$visit %in% c(vis_a, vis_b)
-    m_sub <- mat[idx, ]
-    me_sub <- meta[idx, ] %>% mutate(visit = droplevels(visit))
-    b_sub <- vegdist(m_sub, method = "bray")
+    me_sub <- complete_participants(meta, c(vis_a, vis_b)) %>% mutate(visit = droplevels(visit))
+    m_sub  <- mat[me_sub$sample_id, ]
+    b_sub  <- vegdist(m_sub, method = "bray")
     set.seed(1234)
     res <- adonis2(b_sub ~ visit, data = me_sub,
                    strata = me_sub$participant_id, by = "term")
     tibble(comparison = paste0(vis_a, " vs ", vis_b),
+           n_participants = n_distinct(me_sub$participant_id),
            n_samples  = nrow(m_sub),
            R2         = round(res["visit", "R2"], 4),
            p_value    = round(res["visit", "Pr(>F)"], 4))
@@ -148,7 +154,7 @@ perm_pairs <- bind_rows(
 cat("\nPairwise PERMANOVA:\n")
 print(perm_pairs)
 write.csv2(perm_pairs,
-           "results/microbiome/betadiversity_beam/permanova_pairwise.csv",
+           "results/1_beamstudy/betadiversity/permanova_pairwise.csv",
            row.names = FALSE)
 
 # ── PCoA data frame ────────────────────────────────────────────────────────────
@@ -198,10 +204,6 @@ p_pcoa <- ggplot(df_pc, aes(Axis.1, Axis.2, color = visit)) +
              label = sprintf("PERMANOVA R² = %.3f, p = %s",
                              perm_all["visit", "R2"], fmt_p(p_perm)),
              size = 3.2, colour = "grey30") +
-    annotate("text", x = Inf, y = Inf, hjust = 1.05, vjust = 3.6,
-             label = sprintf("Adj. urine Na: R² = %.3f, p = %s (n=%d)",
-                             r2_perm_urine, fmt_p(p_perm_urine), nrow(meta_urine)),
-             size = 2.6, colour = "grey45") +
     annotate("text", x = Inf, y = -Inf, hjust = 1.05, vjust = -0.5,
              label = "— V2→V4   –– V4→V5",
              size = 2.8, colour = "grey50") +
@@ -209,7 +211,7 @@ p_pcoa <- ggplot(df_pc, aes(Axis.1, Axis.2, color = visit)) +
          title = "Bray-Curtis PCoA — BEAM placebo group") +
     theme_Publication()
 
-ggsave(p_pcoa, filename = "results/microbiome/betadiversity_beam/pcoa_trajectory.pdf",
+ggsave(p_pcoa, filename = "results/1_beamstudy/betadiversity/pcoa_trajectory.pdf",
        width = 6.5, height = 5, device = cairo_pdf)
 
 # ── V2 vs V4 focused analysis (primary treatment comparison) ───────────────────
@@ -233,18 +235,39 @@ p_v2v4    <- perm_v2v4["visit", "Pr(>F)"]
 cat(sprintf("\nPERMANOVA — V2 vs V4 (treatment effect): R2 = %.3f, p = %s\n",
             perm_v2v4["visit", "R2"], fmt_p(p_v2v4)))
 
-# PERMANOVA adjusted for urine sodium (compliance)
-meta_v2v4_urine <- meta_v2v4 %>% filter(!is.na(UrineSodium))
-mat_v2v4_urine  <- mat_v2v4[meta_v2v4_urine$sample_id, ]
-bray_v2v4_urine <- vegdist(mat_v2v4_urine, method = "bray")
+# Dose-response: does each participant's own community change V2 -> V4
+# (Bray-Curtis between their two samples) scale with their change in 24h urine
+# sodium? Complete pairs only; Spearman, as n is small.
+dose_v2v4 <- meta_v2v4 %>%
+    filter(!is.na(ur24_sodium)) %>%
+    complete_participants(c("V2", "V4")) %>%
+    arrange(participant_id, visit) %>%
+    group_by(participant_id) %>%
+    summarise(
+        delta_una   = ur24_sodium[visit == "V4"] - ur24_sodium[visit == "V2"],
+        bray_within = as.numeric(vegdist(mat_v2v4[sample_id, , drop = FALSE], method = "bray")),
+        .groups = "drop"
+    )
+cor_dose <- cor.test(dose_v2v4$delta_una, dose_v2v4$bray_within, method = "spearman", exact = FALSE)
+rho_dose <- unname(cor_dose$estimate)
+p_dose   <- cor_dose$p.value
+cat(sprintf("Dose-response — within-person Bray-Curtis V2->V4 vs change in 24h urine Na (n=%d participants): rho = %.2f, p = %s\n",
+            nrow(dose_v2v4), rho_dose, fmt_p(p_dose)))
+write.csv2(dose_v2v4 %>% mutate(rho = round(rho_dose, 3), p_value = round(p_dose, 4)),
+           "results/1_beamstudy/betadiversity/doseresponse_braycurtis_urinesodium.csv",
+           row.names = FALSE)
 
-set.seed(1234)
-perm_v2v4_urine    <- adonis2(bray_v2v4_urine ~ visit + UrineSodium, data = meta_v2v4_urine,
-                              strata = meta_v2v4_urine$participant_id, by = "term")
-p_v2v4_urine  <- perm_v2v4_urine["visit", "Pr(>F)"]
-r2_v2v4_urine <- perm_v2v4_urine["visit", "R2"]
-cat(sprintf("PERMANOVA — V2 vs V4, adjusted for urine sodium (n=%d): R2 = %.3f, p = %s\n",
-            nrow(meta_v2v4_urine), r2_v2v4_urine, fmt_p(p_v2v4_urine)))
+p_dose_plot <- ggplot(dose_v2v4, aes(x = delta_una, y = bray_within)) +
+    geom_smooth(method = "lm", formula = y ~ x, se = TRUE, colour = "grey30",
+                fill = "grey70", alpha = 0.3, linewidth = 0.8) +
+    geom_point(size = 2.5, colour = "grey30", alpha = 0.85) +
+    labs(x = "Change in 24h urine sodium V2 -> V4 (mmol/24h)",
+         y = "Within-person Bray-Curtis V2 -> V4",
+         title = "Microbiome change vs achieved sodium increase — BEAM placebo",
+         subtitle = sprintf("Spearman rho = %.2f, p = %s (n=%d)", rho_dose, fmt_p(p_dose), nrow(dose_v2v4))) +
+    theme_Publication()
+ggsave(p_dose_plot, filename = "results/1_beamstudy/betadiversity/doseresponse_braycurtis_urinesodium.pdf",
+       width = 5.5, height = 5, device = cairo_pdf)
 
 df_pc_v2v4 <- as.data.frame(pcoord_v2v4$vectors[, c("Axis.1", "Axis.2")]) %>%
     rownames_to_column("sample_id") %>%
@@ -272,15 +295,11 @@ p_pcoa_v2v4 <- ggplot(df_pc_v2v4, aes(Axis.1, Axis.2, color = visit)) +
              label = sprintf("PERMANOVA R² = %.3f, p = %s",
                              perm_v2v4["visit", "R2"], fmt_p(p_v2v4)),
              size = 3.2, colour = "grey30") +
-    annotate("text", x = Inf, y = Inf, hjust = 1.05, vjust = 3.6,
-             label = sprintf("Adj. urine Na: R² = %.3f, p = %s (n=%d)",
-                             r2_v2v4_urine, fmt_p(p_v2v4_urine), nrow(meta_v2v4_urine)),
-             size = 2.6, colour = "grey45") +
     labs(color = "Visit",
          title = "Bray-Curtis PCoA — Baseline vs Treatment (V2 vs V4)") +
     theme_Publication()
 
-ggsave(p_pcoa_v2v4, filename = "results/microbiome/betadiversity_beam/pcoa_v2v4.pdf",
+ggsave(p_pcoa_v2v4, filename = "results/1_beamstudy/betadiversity/pcoa_v2v4.pdf",
        width = 6, height = 5, device = cairo_pdf)
 
 # ── Alpha diversity — Shannon ──────────────────────────────────────────────────
@@ -315,7 +334,7 @@ p_shannon <- ggplot(df_shan, aes(x = visit, y = shannon)) +
                            "  |  V5 vs V2: p = ", fmt_p(p_shan_v5)))
 
 ggsave(p_shannon,
-       filename = "results/microbiome/betadiversity_beam/shannon_diversity.pdf",
+       filename = "results/1_beamstudy/betadiversity/shannon_diversity.pdf",
        width = 5, height = 5)
 
 shan_summary <- df_shan %>%
@@ -326,7 +345,7 @@ shan_summary <- df_shan %>%
               .groups = "drop")
 print(shan_summary)
 write.csv2(shan_summary,
-           "results/microbiome/betadiversity_beam/shannon_summary.csv",
+           "results/1_beamstudy/betadiversity/shannon_summary.csv",
            row.names = FALSE)
 
 message("Alpha diversity done.")
@@ -373,7 +392,7 @@ print(delta_bray %>%
               .groups = "drop"))
 
 write.csv2(delta_bray,
-           "results/microbiome/betadiversity_beam/braydistance_pairwise.csv",
+           "results/1_beamstudy/betadiversity/braydistance_pairwise.csv",
            row.names = FALSE)
 
 saveRDS(delta_bray, "data/processed_data/braydistance_beam_pairwise.rds")
@@ -407,7 +426,7 @@ wt_results <- lapply(comps, function(pair) {
 cat("\nWilcoxon pairwise comparisons of Bray-Curtis distances:\n")
 print(wt_results)
 write.csv2(wt_results,
-           "results/microbiome/betadiversity_beam/braydistance_wilcoxon.csv",
+           "results/1_beamstudy/betadiversity/braydistance_wilcoxon.csv",
            row.names = FALSE)
 
 # Boxplot: within-person distances by comparison
@@ -429,25 +448,22 @@ p_delta_bray <- ggplot(delta_bray,
     theme(legend.position = "none")
 
 ggsave(p_delta_bray,
-       filename = "results/microbiome/betadiversity_beam/delta_braycurtis.pdf",
+       filename = "results/1_beamstudy/betadiversity/delta_braycurtis.pdf",
        width = 6, height = 5, device = cairo_pdf)
 
 message("Delta Bray-Curtis done.")
 
 # ── PERMANOVA summary table ────────────────────────────────────────────────────
 perm_summary <- tibble(
-    group     = c("All visits (overall)", perm_pairs$comparison,
-                  "All visits (adj. urine Na)", "V2 vs V4 (adj. urine Na)"),
-    n_samples = c(nrow(mat), perm_pairs$n_samples,
-                  nrow(meta_urine), nrow(meta_v2v4_urine)),
-    R2        = c(round(perm_all["visit", "R2"], 4), perm_pairs$R2,
-                  round(r2_perm_urine, 4), round(r2_v2v4_urine, 4)),
-    p_value   = c(round(p_perm, 4), perm_pairs$p_value,
-                  round(p_perm_urine, 4), round(p_v2v4_urine, 4))
+    group     = c("All visits (overall)", perm_pairs$comparison),
+    n_participants = c(n_distinct(meta$participant_id), perm_pairs$n_participants),
+    n_samples = c(nrow(mat), perm_pairs$n_samples),
+    R2        = c(round(perm_all["visit", "R2"], 4), perm_pairs$R2),
+    p_value   = c(round(p_perm, 4), perm_pairs$p_value)
 )
 print(perm_summary)
 write.csv2(perm_summary,
-           "results/microbiome/betadiversity_beam/permanova_summary.csv",
+           "results/1_beamstudy/betadiversity/permanova_summary.csv",
            row.names = FALSE)
 
-message("Done. Plots and tables written to results/microbiome/betadiversity_beam/")
+message("Done. Plots and tables written to results/1_beamstudy/betadiversity/")

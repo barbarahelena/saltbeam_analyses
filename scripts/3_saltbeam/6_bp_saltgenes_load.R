@@ -66,7 +66,7 @@ fmt_p <- function(p) {
     format(round(p, 3), nsmall = 3)
 }
 
-dir.create("results/microbiome/bp_saltgenes", recursive = TRUE, showWarnings = FALSE)
+dir.create("results/3_saltbeam/bp_saltgenes", recursive = TRUE, showWarnings = FALSE)
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 1 — OSMOADAPTATION GENE LOAD (baseline, low-salt)
@@ -319,14 +319,14 @@ for (pred_name in names(predictors)) {
         arrange(pval)
 
     all_results[[pred_name]] <- res
-    write.csv2(res, sprintf("results/microbiome/bp_saltgenes/lm_%s.csv", pred_name),
+    write.csv2(res, sprintf("results/3_saltbeam/bp_saltgenes/lm_%s.csv", pred_name),
                row.names = FALSE)
     cat(sprintf("  Saved lm_%s.csv — %d outcomes tested, %d significant (p<0.05), %d (q<0.05)\n",
                 pred_name, nrow(res), sum(res$pval < 0.05), sum(res$qval < 0.05)))
 }
 
 res_combined <- bind_rows(all_results)
-write.csv2(res_combined, "results/microbiome/bp_saltgenes/lm_all_results.csv", row.names = FALSE)
+write.csv2(res_combined, "results/3_saltbeam/bp_saltgenes/lm_all_results.csv", row.names = FALSE)
 cat(sprintf("\nSaved lm_all_results.csv — %d rows total\n", nrow(res_combined)))
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -383,8 +383,8 @@ for (pred_name in names(all_results)) {
     })
 
     arrange_and_save(plist,
-        sprintf("results/microbiome/bp_saltgenes/scatter_%s_all_outcomes.pdf", pred_name))
+        sprintf("results/3_saltbeam/bp_saltgenes/scatter_%s_all_outcomes.pdf", pred_name))
     cat(sprintf("Saved: scatter_%s_all_outcomes.pdf\n", pred_name))
 }
 
-message("\nDone. Results written to results/microbiome/bp_saltgenes/")
+message("\nDone. Results written to results/3_saltbeam/bp_saltgenes/")

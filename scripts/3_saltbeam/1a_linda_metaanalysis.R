@@ -13,10 +13,15 @@
 #
 # Two parallel analyses, both produced by run_meta_analysis() below:
 #   PRIMARY    — each study's unadjusted main model (~ visit + (1|participant_id))
-#   ADJUSTED   — each study's urine-sodium adjusted model (BEAM: UrineSodium;
-#                SALT-3: ur24_sodium — same construct, study-specific column
-#                names), a compliance-confounding sensitivity check. Produced
-#                by scripts/1_beamstudy/4a_linda_microbes_beam.R and
+#   DOSE-RESPONSE — each study's dose-response model
+#                (~ visit + na_within + (1|participant_id)), na_within = within-
+#                person deviation of 24h urine sodium per 100 mmol/24h: does a
+#                larger achieved sodium increase (compliance) go with a larger
+#                change, beyond the average low -> high effect? Same units in
+#                both studies, so slopes are directly comparable. Replaces the
+#                former urine-sodium *adjusted* sensitivity analysis, which
+#                removed the part of the salt effect that runs through sodium.
+#                Produced by scripts/1_beamstudy/4a_linda_microbes_beam.R and
 #                scripts/2_salt3study/4a_linda_microbes.R respectively.
 #
 # Only species that survive BOTH studies' prevalence/abundance filters (now
@@ -66,7 +71,7 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-dir.create("results/microbiome/combined", recursive = TRUE, showWarnings = FALSE)
+dir.create("results/3_saltbeam/combined", recursive = TRUE, showWarnings = FALSE)
 
 # ══════════════════════════════════════════════════════════════════════════════
 # PER-SPECIES RANDOM-EFFECTS META-ANALYSIS (metafor::rma, REML)
@@ -96,7 +101,8 @@ meta_one <- function(log2FC_beam, lfcSE_beam, log2FC_salt3, lfcSE_salt3) {
 }
 
 # ── Load a pair of per-study CSVs, meta-analyze, and save CSV + forest plots ───
-run_meta_analysis <- function(beam_file, salt3_file, out_csv, out_pdf_detail, out_pdf_summary, label) {
+run_meta_analysis <- function(beam_file, salt3_file, out_csv, out_pdf_detail, out_pdf_summary, label,
+                              effect_label = "low -> high salt") {
     beam  <- read_csv2(beam_file, show_col_types = FALSE) %>%
         select(species, Tax, log2FC, lfcSE, pval) %>%
         rename_with(~ paste0(.x, "_beam"), c(log2FC, lfcSE, pval))
@@ -147,7 +153,7 @@ run_meta_analysis <- function(beam_file, salt3_file, out_csv, out_pdf_detail, ou
                        method = "REML")
             forest(fit,
                    slab = c("BEAM (V4 vs V2)", "SALT-3 (HSD vs LSD)"),
-                   xlab = "log2 fold change (low -> high salt)",
+                   xlab = sprintf("log2 fold change (%s)", effect_label),
                    header = "Study",
                    mlab = sprintf("Pooled (REML)  I² = %.0f%%", r$I2))
             title(main = sprintf("%s  (p = %.4f)", r$Tax, r$pval),
@@ -176,7 +182,7 @@ run_meta_analysis <- function(beam_file, salt3_file, out_csv, out_pdf_detail, ou
             scale_shape_manual(values = c(`TRUE` = 16, `FALSE` = 1),
                                 labels = c(`TRUE` = "q < 0.05", `FALSE` = "q ≥ 0.05"),
                                 name = "BH-adjusted\nsignificance") +
-            labs(x = "Pooled log2 fold change (REML, low → high salt)", y = "",
+            labs(x = sprintf("Pooled log2 fold change (REML, %s)", effect_label), y = "",
                  title = sprintf("%s meta-analysis — species with p < 0.05", label)) +
             theme_Publication() +
             theme(axis.text.y = element_text(face = "italic"))
@@ -197,25 +203,26 @@ run_meta_analysis <- function(beam_file, salt3_file, out_csv, out_pdf_detail, ou
 # ══════════════════════════════════════════════════════════════════════════════
 
 res_primary <- run_meta_analysis(
-    beam_file       = "results/microbiome/linda_beam/linda_results_V4_vs_V2.csv",
-    salt3_file      = "results/microbiome/linda/linda_results_all.csv",
-    out_csv         = "results/microbiome/combined/linda_metaanalysis.csv",
-    out_pdf_detail  = "results/microbiome/combined/linda_metaanalysis_forestplots.pdf",
-    out_pdf_summary = "results/microbiome/combined/linda_metaanalysis_forestplot_summary.pdf",
+    beam_file       = "results/1_beamstudy/linda/linda_results_V4_vs_V2.csv",
+    salt3_file      = "results/2_salt3study/linda/linda_results_all.csv",
+    out_csv         = "results/3_saltbeam/combined/linda_metaanalysis.csv",
+    out_pdf_detail  = "results/3_saltbeam/combined/linda_metaanalysis_forestplots.pdf",
+    out_pdf_summary = "results/3_saltbeam/combined/linda_metaanalysis_forestplot_summary.pdf",
     label           = "PRIMARY"
 )
 
 # ══════════════════════════════════════════════════════════════════════════════
-# SENSITIVITY — urine sodium adjusted models
+# DOSE-RESPONSE — log2FC per 100 mmol/24h within-person change in urine sodium
 # ══════════════════════════════════════════════════════════════════════════════
 
 run_meta_analysis(
-    beam_file       = "results/microbiome/linda_beam/linda_results_adj_urinesodium.csv",
-    salt3_file      = "results/microbiome/linda/linda_results_adj_urine.csv",
-    out_csv         = "results/microbiome/combined/linda_metaanalysis_adjusted.csv",
-    out_pdf_detail  = "results/microbiome/combined/linda_metaanalysis_adjusted_forestplots.pdf",
-    out_pdf_summary = "results/microbiome/combined/linda_metaanalysis_adjusted_forestplot_summary.pdf",
-    label           = "ADJUSTED"
+    beam_file       = "results/1_beamstudy/linda/linda_results_doseresponse_urinesodium.csv",
+    salt3_file      = "results/2_salt3study/linda/linda_results_doseresponse_urinesodium.csv",
+    out_csv         = "results/3_saltbeam/combined/linda_metaanalysis_doseresponse.csv",
+    out_pdf_detail  = "results/3_saltbeam/combined/linda_metaanalysis_doseresponse_forestplots.pdf",
+    out_pdf_summary = "results/3_saltbeam/combined/linda_metaanalysis_doseresponse_forestplot_summary.pdf",
+    label           = "DOSE-RESPONSE",
+    effect_label    = "per 100 mmol/24h urine Na"
 )
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -334,7 +341,7 @@ sig_up      <- sig_primary %>% filter(pooled_log2FC > 0)
 sig_down    <- sig_primary %>% filter(pooled_log2FC < 0)
 cat(sprintf("\nPRIMARY meta-analysis species (p<0.05) for boxplots: %d (up: %d, down: %d)\n",
             nrow(sig_primary), nrow(sig_up), nrow(sig_down)))
-save_meta_plots(sig_up,   df_clr_merged, "results/microbiome/combined/linda_metaanalysis_boxplots_increased.pdf")
-save_meta_plots(sig_down, df_clr_merged, "results/microbiome/combined/linda_metaanalysis_boxplots_decreased.pdf")
+save_meta_plots(sig_up,   df_clr_merged, "results/3_saltbeam/combined/linda_metaanalysis_boxplots_increased.pdf")
+save_meta_plots(sig_down, df_clr_merged, "results/3_saltbeam/combined/linda_metaanalysis_boxplots_decreased.pdf")
 
-message("\nDone. All outputs written to results/microbiome/combined/")
+message("\nDone. All outputs written to results/3_saltbeam/combined/")

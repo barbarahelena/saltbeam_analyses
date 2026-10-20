@@ -79,7 +79,7 @@ cat(sprintf("Samples: %d  |  Participants: %d\n",
             nrow(df_all), n_distinct(df_all$participant_id)))
 print(table(df_all$visit))
 
-# ── Join compliance covariates ─────────────────────────────────────────────────
+# ── Join baseline dietary sodium ──────────────────────────────────────────────
 # Baseline (V2) dietary sodium intake is joined as a fixed per-participant value,
 # not the visit-level measurement — sodium intake at V4 is a downstream effect of
 # the salt-loading intervention itself, so conditioning on it there would adjust
@@ -89,34 +89,42 @@ beam_baseline_sodium <- readRDS("data/BEAM/diet_summary.RDS") %>%
     transmute(participant_id = ID, baseline_sodium = Sodium)
 df_all <- df_all %>% left_join(beam_baseline_sodium, by = "participant_id")
 
-beam_intv <- readRDS("data/BEAM/intervention.RDS") %>%
-    rename(participant_id = ID) %>%
-    select(participant_id, noncompliant_days = Total_NonCompliantDays)
-df_all <- df_all %>% left_join(beam_intv, by = "participant_id")
-
 cat(sprintf("Baseline dietary sodium available: %d / %d samples\n",
             sum(!is.na(df_all$baseline_sodium)), nrow(df_all)))
-cat(sprintf("noncompliant_days available: %d / %d samples\n",
-            sum(!is.na(df_all$noncompliant_days)), nrow(df_all)))
 
-# ── Join urine sodium covariate ─────────────────────────────────────────────────
+# ── Join 24h urine sodium (achieved sodium dose) ───────────────────────────────
 # Visit-level 24h urine sodium (measured from an actual 24h collection, see
-# urinesamples.RDS) — the BEAM analog of SALT-3's ur24_sodium. Unlike
-# baseline_sodium above, this is a visit-level (not fixed per-participant)
-# covariate, so it carries the same mediator-adjustment caveat noted there:
-# urine sodium at V4 is itself a physiological readout of the salt-loading
-# intervention, not an independent confounder. Used anyway here (as in
-# SALT-3) so the two studies' adjusted models are directly comparable.
+# urinesamples.RDS) — the BEAM analog of SALT-3's ur24_sodium. Everyone
+# received the same salt load, so variation in it mainly reflects compliance
+# (more objective than capsule counts). It is used as the exposure of a
+# dose-response model below, not as a covariate of the visit model:
+# adjusting the visit effect for the achieved dose would remove the part of
+# the effect that runs through sodium.
+# lab_results$UrineSodium is a concentration (mmol/L); multiplied by the 24h
+# urine volume (urinesamples$Volume, mL) to get a total mmol/24h excretion,
+# matching SALT-3's ur24_sodium (same conversion as
+# scripts/3_saltbeam/2a_bp_microbiome_metasig.R).
 beam_urine_sodium <- readRDS("data/BEAM/lab_results.RDS") %>%
     filter(visit %in% c("V2", "V4")) %>%
+    select(ID, visit, UrineSodium) %>%
+    inner_join(readRDS("data/BEAM/urinesamples.RDS") %>% select(ID, visit, Volume),
+               by = c("ID", "visit")) %>%
     transmute(participant_id = ID, visit = factor(visit, levels = c("V2", "V4")),
-              UrineSodium)
+              ur24_sodium = UrineSodium * Volume / 1000)
 df_all <- df_all %>% left_join(beam_urine_sodium, by = c("participant_id", "visit"))
 
-cat(sprintf("UrineSodium available: %d / %d samples\n",
-            sum(!is.na(df_all$UrineSodium)), nrow(df_all)))
+cat(sprintf("ur24_sodium available: %d / %d samples\n",
+            sum(!is.na(df_all$ur24_sodium)), nrow(df_all)))
 
-dir.create("results/microbiome/linda_beam", recursive = TRUE, showWarnings = FALSE)
+# na_within = within-person deviation of 24h urine sodium, per 100 mmol/24h;
+# only defined for participants with urine sodium at both visits.
+df_all <- df_all %>%
+    group_by(participant_id) %>%
+    mutate(na_within = if (sum(!is.na(ur24_sodium)) == 2)
+               (ur24_sodium - mean(ur24_sodium)) / 100 else NA_real_) %>%
+    ungroup()
+
+dir.create("results/1_beamstudy/linda", recursive = TRUE, showWarnings = FALSE)
 
 # ── CLR-transform (visualization only) ─────────────────────────────────────────
 # Centered log-ratio, computed over the full composition (all species, incl.
@@ -154,7 +162,7 @@ df_clr <- df_all %>%
 prev_filter       <- 0.20    # keep species detected in >=20% of samples
 mean_abund_filter <- 0.0005  # keep species with mean relative abundance >=0.05%
 
-run_linda <- function(df, formula_str, covars = character(0)) {
+run_linda <- function(df, formula_str, covars = character(0), term = "visitV4") {
     feature_dat <- df %>%
         select(sample_id, all_of(species_cols)) %>%
         column_to_rownames("sample_id") %>%
@@ -177,7 +185,7 @@ run_linda <- function(df, formula_str, covars = character(0)) {
         alpha               = 0.05
     )
 
-    fit$output[["visitV4"]] %>%
+    fit$output[[term]] %>%
         rownames_to_column("species") %>%
         as_tibble() %>%
         transmute(
@@ -200,7 +208,7 @@ run_linda <- function(df, formula_str, covars = character(0)) {
 
 cat("\nRunning LinDA — V4 vs V2...\n")
 res_all <- run_linda(df_all, "~ visit + (1 | participant_id)")
-write.csv2(res_all, "results/microbiome/linda_beam/linda_results_V4_vs_V2.csv", row.names = FALSE)
+write.csv2(res_all, "results/1_beamstudy/linda/linda_results_V4_vs_V2.csv", row.names = FALSE)
 cat(sprintf("Saved linda_results_V4_vs_V2.csv — %d species, %d significant (p<0.05)\n",
             nrow(res_all), sum(res_all$pval < 0.05)))
 
@@ -211,30 +219,26 @@ cat(sprintf("Saved linda_results_V4_vs_V2.csv — %d species, %d significant (p<
 df_baseline <- df_all %>% filter(!is.na(baseline_sodium))
 cat(sprintf("\nSamples for baseline sodium model: %d\n", nrow(df_baseline)))
 res_baseline <- run_linda(df_baseline, "~ visit + baseline_sodium + (1 | participant_id)", "baseline_sodium")
-write.csv2(res_baseline, "results/microbiome/linda_beam/linda_results_adj_baseline_sodium.csv", row.names = FALSE)
+write.csv2(res_baseline, "results/1_beamstudy/linda/linda_results_adj_baseline_sodium.csv", row.names = FALSE)
 cat(sprintf("Saved linda_results_adj_baseline_sodium.csv — %d significant\n", sum(res_baseline$pval < 0.05)))
 
 # ══════════════════════════════════════════════════════════════════════════════
-# COMPLIANCE-ADJUSTED LinDA — ~ visit + noncompliant_days + (1|participant_id)
+# DOSE-RESPONSE LinDA — ~ visit + na_within + (1|participant_id)
+# Key term: na_within (log2FC per 100 mmol/24h within-person change in urine
+# sodium) — do participants whose sodium rose more than average also change
+# more, beyond the average V2 -> V4 effect? Complete pairs only. Same model
+# as SALT-3's linda_results_doseresponse_urinesodium.csv — feeds the
+# dose-response meta-analysis in scripts/3_saltbeam/1a_linda_metaanalysis.R.
 # ══════════════════════════════════════════════════════════════════════════════
 
-df_compl <- df_all %>% filter(!is.na(noncompliant_days))
-cat(sprintf("\nSamples for noncompliance model: %d\n", nrow(df_compl)))
-res_compl <- run_linda(df_compl, "~ visit + noncompliant_days + (1 | participant_id)", "noncompliant_days")
-write.csv2(res_compl, "results/microbiome/linda_beam/linda_results_adj_noncompliance.csv", row.names = FALSE)
-cat(sprintf("Saved linda_results_adj_noncompliance.csv — %d significant\n", sum(res_compl$pval < 0.05)))
-
-# ══════════════════════════════════════════════════════════════════════════════
-# URINE-SODIUM-ADJUSTED LinDA — ~ visit + UrineSodium + (1|participant_id)
-# Comparable to SALT-3's linda_results_adj_urine.csv — feeds the adjusted
-# meta-analysis in scripts/3_saltbeam/1a_linda_metaanalysis.R.
-# ══════════════════════════════════════════════════════════════════════════════
-
-df_urso <- df_all %>% filter(!is.na(UrineSodium))
-cat(sprintf("\nSamples for urine sodium model: %d\n", nrow(df_urso)))
-res_urso <- run_linda(df_urso, "~ visit + UrineSodium + (1 | participant_id)", "UrineSodium")
-write.csv2(res_urso, "results/microbiome/linda_beam/linda_results_adj_urinesodium.csv", row.names = FALSE)
-cat(sprintf("Saved linda_results_adj_urinesodium.csv — %d significant\n", sum(res_urso$pval < 0.05)))
+df_dose <- df_all %>% filter(!is.na(na_within))
+cat(sprintf("\nParticipants in dose-response model: %d\n", n_distinct(df_dose$participant_id)))
+res_dose <- run_linda(df_dose, "~ visit + na_within + (1 | participant_id)", "na_within",
+                      term = "na_within")
+write.csv2(res_dose, "results/1_beamstudy/linda/linda_results_doseresponse_urinesodium.csv",
+           row.names = FALSE)
+cat(sprintf("Saved linda_results_doseresponse_urinesodium.csv — %d significant\n",
+            sum(res_dose$pval < 0.05)))
 
 # ══════════════════════════════════════════════════════════════════════════════
 # PLOTS
@@ -276,7 +280,7 @@ save_plots <- function(res_sub, df_sub, filename) {
 v4_up   <- res_all %>% filter(pval < 0.05, log2FC > 0) %>% arrange(pval)
 v4_down <- res_all %>% filter(pval < 0.05, log2FC < 0) %>% arrange(pval)
 cat(sprintf("\nV4 vs V2 — increased: %d, decreased: %d\n", nrow(v4_up), nrow(v4_down)))
-save_plots(v4_up,   df_clr, "results/microbiome/linda_beam/linda_plots_V4_increased.pdf")
-save_plots(v4_down, df_clr, "results/microbiome/linda_beam/linda_plots_V4_decreased.pdf")
+save_plots(v4_up,   df_clr, "results/1_beamstudy/linda/linda_plots_V4_increased.pdf")
+save_plots(v4_down, df_clr, "results/1_beamstudy/linda/linda_plots_V4_decreased.pdf")
 
 message("All done.")

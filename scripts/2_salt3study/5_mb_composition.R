@@ -117,7 +117,7 @@ make_comp_plot <- function(mp_long, demo, title_suffix = "species", n_top = 20) 
     theme_composition()
 }
 
-dir.create("results/microbiome/compositionalplots", recursive = TRUE,
+dir.create("results/2_salt3study/compositionalplots", recursive = TRUE,
            showWarnings = FALSE)
 
 # ── Load MetaPhlAn ─────────────────────────────────────────────────────────────
@@ -128,21 +128,21 @@ mp_raw <- read_tsv("data/processed_data/metaphlan_salt.txt",
 mp_species_long <- parse_metaphlan(mp_raw, "species")
 
 (comp_species <- make_comp_plot(mp_species_long, demo, "species"))
-ggsave("results/microbiome/compositionalplots/speciescomp_egfrgroup.pdf",
+ggsave("results/2_salt3study/compositionalplots/speciescomp_egfrgroup.pdf",
        comp_species, width = 9, height = 7)
 
 # ── Genus ──────────────────────────────────────────────────────────────────────
 mp_genus_long <- parse_metaphlan(mp_raw, "genus")
 
 (comp_genus <- make_comp_plot(mp_genus_long, demo, "genus"))
-ggsave("results/microbiome/compositionalplots/genuscomp_egfrgroup.pdf",
+ggsave("results/2_salt3study/compositionalplots/genuscomp_egfrgroup.pdf",
        comp_genus, width = 9, height = 7)
 
 # ── Family ─────────────────────────────────────────────────────────────────────
 mp_family_long <- parse_metaphlan(mp_raw, "family")
 
 (comp_family <- make_comp_plot(mp_family_long, demo, "family"))
-ggsave("results/microbiome/compositionalplots/familycomp_egfrgroup.pdf",
+ggsave("results/2_salt3study/compositionalplots/familycomp_egfrgroup.pdf",
        comp_family, width = 9, height = 7)
 
-message("Done. Plots written to results/microbiome/compositionalplots/")
+message("Done. Plots written to results/2_salt3study/compositionalplots/")

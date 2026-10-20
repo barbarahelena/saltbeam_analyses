@@ -147,26 +147,18 @@ pathway_pseudo[is.na(pathway_pseudo)] <- min(pathway_pseudo, na.rm = TRUE)
 df_log <- df_all %>%
     mutate(across(all_of(pathways_log), ~ log2(. + pathway_pseudo[cur_column()])))
 
-# ── Join covariates (compliance + stool consistency) ──────────────────────────
-labs <- readRDS("data/processed_data/SALT3_long_labs.rds") %>%
-    filter(visit %in% c("HSD", "LSD")) %>%
-    select(sample_id, ur24_sodium)
-
-df_log <- df_log %>%
-    left_join(labs, by = "sample_id")
-
-cat(sprintf("\nUrine sodium available: %d / %d samples (missing = %d)\n",
-            sum(!is.na(df_log$ur24_sodium)), nrow(df_log),
-            sum(is.na(df_log$ur24_sodium))))
+# 24h urine sodium is deliberately NOT a covariate: HSD vs LSD *is* the sodium
+# contrast, so adjusting the diet effect for achieved sodium would remove most
+# of it. The dose-response analysis (urine sodium as exposure) lives in
+# 7a_linda_pathways.R.
 
 # ── LMM loop ──────────────────────────────────────────────────────────────────
-# Model: y ~ visit + ur24_sodium + (1|participant_id)
-# ur24_sodium: compliance covariate (actual salt intake)
+# Model: y ~ visit + (1|participant_id)
 run_lmm <- function(df, pathways) {
     results <- lapply(pathways, function(pw) {
         df$y <- df[[pw]]
         fit <- tryCatch(
-            suppressWarnings(lmer(y ~ visit + ur24_sodium + (1 | participant_id),
+            suppressWarnings(lmer(y ~ visit + (1 | participant_id),
                                   data = df, REML = FALSE)),
             error = function(e) NULL
         )
@@ -216,10 +208,10 @@ res_lt60 <- run_lmm(df_log %>% filter(egfr_group == "<60 ml/min"),
                     pathways_keep_subgroup) %>% add_directional_fdr()
 
 # ── Save results ───────────────────────────────────────────────────────────────
-dir.create("results/microbiome/pathways", recursive = TRUE, showWarnings = FALSE)
-write.csv2(res_all,   "results/microbiome/pathways/lmm_pathways_all.csv",         row.names = FALSE)
-write.csv2(res_ge60,  "results/microbiome/pathways/lmm_pathways_egfr_ge60.csv",   row.names = FALSE)
-write.csv2(res_lt60,  "results/microbiome/pathways/lmm_pathways_egfr_lt60.csv",   row.names = FALSE)
+dir.create("results/2_salt3study/pathways", recursive = TRUE, showWarnings = FALSE)
+write.csv2(res_all,   "results/2_salt3study/pathways/lmm_pathways_all.csv",         row.names = FALSE)
+write.csv2(res_ge60,  "results/2_salt3study/pathways/lmm_pathways_egfr_ge60.csv",   row.names = FALSE)
+write.csv2(res_lt60,  "results/2_salt3study/pathways/lmm_pathways_egfr_lt60.csv",   row.names = FALSE)
 
 cat(sprintf("\nSignificant (p < 0.05) — all: %d | eGFR ≥60 ml/min: %d | eGFR <60 ml/min: %d\n",
             sum(res_all$pval  < 0.05),
@@ -285,21 +277,21 @@ all_up   <- res_all %>% filter(pval < 0.05, estimate > 0) %>% arrange(pval)
 all_down <- res_all %>% filter(pval < 0.05, estimate < 0) %>% arrange(pval)
 cat(sprintf("\nAll — increased on HSD: %d, decreased on HSD: %d\n",
             nrow(all_up), nrow(all_down)))
-plot_group(all_up,   df_log, "results/microbiome/pathways/lmm_plots_all_increased.pdf")
-plot_group(all_down, df_log, "results/microbiome/pathways/lmm_plots_all_decreased.pdf")
+plot_group(all_up,   df_log, "results/2_salt3study/pathways/lmm_plots_all_increased.pdf")
+plot_group(all_down, df_log, "results/2_salt3study/pathways/lmm_plots_all_decreased.pdf")
 
 # eGFR ≥60 ml/min
 ge60_up   <- res_ge60 %>% filter(pval < 0.05, estimate > 0) %>% arrange(pval)
 ge60_down <- res_ge60 %>% filter(pval < 0.05, estimate < 0) %>% arrange(pval)
 cat(sprintf("eGFR ≥60 ml/min — increased: %d, decreased: %d\n", nrow(ge60_up), nrow(ge60_down)))
-plot_group(ge60_up,   df_ge60, "results/microbiome/pathways/lmm_plots_egfr_ge60_increased.pdf")
-plot_group(ge60_down, df_ge60, "results/microbiome/pathways/lmm_plots_egfr_ge60_decreased.pdf")
+plot_group(ge60_up,   df_ge60, "results/2_salt3study/pathways/lmm_plots_egfr_ge60_increased.pdf")
+plot_group(ge60_down, df_ge60, "results/2_salt3study/pathways/lmm_plots_egfr_ge60_decreased.pdf")
 
 # eGFR <60 ml/min
 lt60_up   <- res_lt60 %>% filter(pval < 0.05, estimate > 0) %>% arrange(pval)
 lt60_down <- res_lt60 %>% filter(pval < 0.05, estimate < 0) %>% arrange(pval)
 cat(sprintf("eGFR <60 ml/min — increased: %d, decreased: %d\n", nrow(lt60_up), nrow(lt60_down)))
-plot_group(lt60_up,   df_lt60, "results/microbiome/pathways/lmm_plots_egfr_lt60_increased.pdf")
-plot_group(lt60_down, df_lt60, "results/microbiome/pathways/lmm_plots_egfr_lt60_decreased.pdf")
+plot_group(lt60_up,   df_lt60, "results/2_salt3study/pathways/lmm_plots_egfr_lt60_increased.pdf")
+plot_group(lt60_down, df_lt60, "results/2_salt3study/pathways/lmm_plots_egfr_lt60_decreased.pdf")
 
-message("Done. Results and plots written to results/microbiome/pathways/")
+message("Done. Results and plots written to results/2_salt3study/pathways/")

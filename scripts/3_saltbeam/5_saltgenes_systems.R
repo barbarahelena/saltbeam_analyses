@@ -51,7 +51,7 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-out_dir <- "results/microbiome/saltgenes_systems"
+out_dir <- "results/3_saltbeam/saltgenes_systems"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 status_levels <- c("Complete (colocalized)", "Fragmented (subunits scattered)", "Absent / partial")

@@ -83,7 +83,9 @@ meta <- demo %>%
     filter(n_distinct(visit) == 2) %>%
     ungroup()
 
-# Urine sodium (24h) — same covariate used for the LMM compliance-adjusted model
+# 24h urine sodium = achieved sodium dose. Used as the exposure of a
+# dose-response test, not as a PERMANOVA covariate: HSD vs LSD *is* the sodium
+# contrast, so adjusting the diet effect for it would remove most of it.
 labs_urine <- readRDS("data/processed_data/SALT3_long_labs.rds") %>%
     filter(visit %in% c("HSD", "LSD")) %>%
     select(sample_id, ur24_sodium)
@@ -95,7 +97,7 @@ cat(sprintf("Samples: %d  |  Participants: %d\n", nrow(mat), n_distinct(meta$par
 cat("N per group × diet:\n")
 print(table(meta$egfr_group, meta$visit))
 
-dir.create("results/microbiome/betadiversity", recursive = TRUE, showWarnings = FALSE)
+dir.create("results/2_salt3study/betadiversity", recursive = TRUE, showWarnings = FALSE)
 
 # ── Core functions ─────────────────────────────────────────────────────────────
 
@@ -116,17 +118,22 @@ run_pcoa <- function(mat_sub, meta_sub) {
                       strata = meta_sub$participant_id, by = "term")
     p_perm <- perm["visit", "Pr(>F)"]
 
-    # PERMANOVA adjusted for urine sodium (subset with available data)
-    meta_urine <- meta_sub %>% filter(!is.na(ur24_sodium))
-    perm_urine <- NULL
-    if (n_distinct(meta_urine$visit) == 2 &&
-        min(table(meta_urine$visit)) >= 3) {
-        mat_urine  <- mat_sub[meta_urine$sample_id, ]
-        bray_urine <- vegdist(mat_urine, method = "bray")
-        set.seed(1234)
-        perm_urine <- adonis2(bray_urine ~ visit + ur24_sodium, data = meta_urine,
-                              strata = meta_urine$participant_id, by = "term")
-    }
+    # Dose-response: does each participant's own community change LSD -> HSD
+    # (Bray-Curtis between their two samples) scale with their change in 24h
+    # urine sodium? Complete pairs only; Spearman.
+    bray_mat <- as.matrix(bray)
+    dose <- meta_sub %>%
+        filter(!is.na(ur24_sodium)) %>%
+        group_by(participant_id) %>%
+        filter(all(c("LSD", "HSD") %in% visit)) %>%
+        summarise(
+            delta_una   = ur24_sodium[visit == "HSD"] - ur24_sodium[visit == "LSD"],
+            bray_within = bray_mat[sample_id[visit == "LSD"], sample_id[visit == "HSD"]],
+            .groups = "drop"
+        )
+    cor_dose <- if (nrow(dose) >= 5) {
+        cor.test(dose$delta_una, dose$bray_within, method = "spearman", exact = FALSE)
+    } else NULL
 
     df_pc <- as.data.frame(pcoord$vectors[, c("Axis.1", "Axis.2")]) %>%
         rownames_to_column("sample_id") %>%
@@ -139,21 +146,14 @@ run_pcoa <- function(mat_sub, meta_sub) {
                     names_glue = "{.value}_{visit}")
 
     list(bray = bray, expl_var = expl_var, perm = perm, p_perm = p_perm,
-         perm_urine = perm_urine, n_urine = nrow(meta_urine),
+         dose = dose, cor_dose = cor_dose,
          df_pc = df_pc, df_arrows = df_arrows)
 }
 
-# One or two annotation lines: base PERMANOVA, plus urine-sodium-adjusted if available
+# Annotation line: PERMANOVA visit effect
 perm_label <- function(res) {
-    lbl <- sprintf("PERMANOVA R² = %.3f, p = %s",
-                   res$perm["visit", "R2"], fmt_p(res$p_perm))
-    # if (!is.null(res$perm_urine)) {
-    #     lbl <- paste0(lbl, sprintf("\nAdj. urine Na: R² = %.3f, p = %s (n=%d)",
-    #                                res$perm_urine["visit", "R2"],
-    #                                fmt_p(res$perm_urine["visit", "Pr(>F)"]),
-    #                                res$n_urine))
-    # }
-    lbl
+    sprintf("PERMANOVA R² = %.3f, p = %s",
+            res$perm["visit", "R2"], fmt_p(res$p_perm))
 }
 
 # PCoA scatter with LSD→HSD arrows and 80%-norm ellipses per diet.
@@ -216,7 +216,7 @@ cat(sprintf("\nPERMANOVA — all participants: R2 = %.3f, p = %s\n",
 p_all <- make_pcoa_plot(res_all,
                         title    = "Bray-Curtis PCoA — All participants",
                         add_shape = TRUE)
-ggsave(p_all, filename = "results/microbiome/betadiversity/pcoa_all.pdf",
+ggsave(p_all, filename = "results/2_salt3study/betadiversity/pcoa_all.pdf",
        width = 6, height = 5)
 
 # ── eGFR ≥60 ml/min — subgroup ordination ──────────────────────────────────────
@@ -228,7 +228,7 @@ cat(sprintf("PERMANOVA — eGFR ≥60 ml/min: R2 = %.3f, p = %s\n",
             res_ge60$perm["visit", "R2"], fmt_p(res_ge60$p_perm)))
 
 p_ge60 <- make_pcoa_plot(res_ge60, title = "Bray-Curtis PCoA — eGFR ≥60 ml/min")
-ggsave(p_ge60, filename = "results/microbiome/betadiversity/pcoa_egfr_ge60.pdf",
+ggsave(p_ge60, filename = "results/2_salt3study/betadiversity/pcoa_egfr_ge60.pdf",
        width = 6, height = 5)
 
 # ── eGFR <60 ml/min — subgroup ordination ───────────────────────────────────────
@@ -240,7 +240,7 @@ cat(sprintf("PERMANOVA — eGFR <60 ml/min: R2 = %.3f, p = %s\n",
             res_lt60$perm["visit", "R2"], fmt_p(res_lt60$p_perm)))
 
 p_lt60 <- make_pcoa_plot(res_lt60, title = "Bray-Curtis PCoA — eGFR <60 ml/min")
-ggsave(p_lt60, filename = "results/microbiome/betadiversity/pcoa_egfr_lt60.pdf",
+ggsave(p_lt60, filename = "results/2_salt3study/betadiversity/pcoa_egfr_lt60.pdf",
        width = 6, height = 5)
 
 # Plot B: faceted by eGFR group — per-group PERMANOVA labels via annot_df
@@ -252,7 +252,7 @@ p_facet <- make_pcoa_plot(res_all,
                           title    = "Bray-Curtis PCoA — by eGFR group",
                           facet    = TRUE,
                           annot_df = perm_labels)
-ggsave(p_facet, filename = "results/microbiome/betadiversity/pcoa_faceted.pdf",
+ggsave(p_facet, filename = "results/2_salt3study/betadiversity/pcoa_faceted.pdf",
        width = 9, height = 5)
 
 # ── Combined subgroup panel ────────────────────────────────────────────────────
@@ -260,12 +260,12 @@ p_subgroups <- ggarrange(p_ge60, p_lt60,
                          labels = c("A", "B"),
                          common.legend = TRUE, legend = "bottom",
                          ncol = 2)
-ggsave(p_subgroups, filename = "results/microbiome/betadiversity/pcoa_subgroups.pdf",
+ggsave(p_subgroups, filename = "results/2_salt3study/betadiversity/pcoa_subgroups.pdf",
        width = 11, height = 5)
 
 # ── PERMANOVA summary table ────────────────────────────────────────────────────
-get_urine_r2 <- function(res) if (is.null(res$perm_urine)) NA_real_ else res$perm_urine["visit", "R2"]
-get_urine_p  <- function(res) if (is.null(res$perm_urine)) NA_real_ else res$perm_urine["visit", "Pr(>F)"]
+get_dose_rho <- function(res) if (is.null(res$cor_dose)) NA_real_ else unname(res$cor_dose$estimate)
+get_dose_p   <- function(res) if (is.null(res$cor_dose)) NA_real_ else res$cor_dose$p.value
 
 perm_summary <- tibble(
     group          = c("All participants", "eGFR ≥60 ml/min", "eGFR <60 ml/min"),
@@ -274,14 +274,15 @@ perm_summary <- tibble(
                        res_ge60$perm["visit",   "R2"],
                        res_lt60$perm["visit",   "R2"]),
     p_value        = c(res_all$p_perm, res_ge60$p_perm, res_lt60$p_perm),
-    n_urine        = c(res_all$n_urine, res_ge60$n_urine, res_lt60$n_urine),
-    R2_adj_urine   = c(get_urine_r2(res_all), get_urine_r2(res_ge60), get_urine_r2(res_lt60)),
-    p_adj_urine    = c(get_urine_p(res_all),  get_urine_p(res_ge60),  get_urine_p(res_lt60))
+    # dose-response: within-person Bray-Curtis vs change in 24h urine sodium
+    n_dose         = c(nrow(res_all$dose), nrow(res_ge60$dose), nrow(res_lt60$dose)),
+    rho_dose       = c(get_dose_rho(res_all), get_dose_rho(res_ge60), get_dose_rho(res_lt60)),
+    p_dose         = c(get_dose_p(res_all),   get_dose_p(res_ge60),   get_dose_p(res_lt60))
 ) %>%
     mutate(across(where(is.numeric), ~ round(.x, 4)))
 
 print(perm_summary)
-write.csv2(perm_summary, "results/microbiome/betadiversity/permanova_summary.csv",
+write.csv2(perm_summary, "results/2_salt3study/betadiversity/permanova_summary.csv",
            row.names = FALSE)
 
 # ── Alpha diversity — Shannon ──────────────────────────────────────────────────
@@ -313,7 +314,7 @@ p_shannon <- ggplot(df_shan, aes(x = visit, y = shannon)) +
          title = "Shannon alpha diversity",
          subtitle = paste0("LMM diet p = ", fmt_p(p_shan)))
 
-ggsave(p_shannon, filename = "results/microbiome/betadiversity/shannon_diversity.pdf",
+ggsave(p_shannon, filename = "results/2_salt3study/betadiversity/shannon_diversity.pdf",
        width = 8, height = 5)
 
 # Shannon per subgroup LMM
@@ -343,10 +344,10 @@ shan_summary <- tibble(
     mutate(across(where(is.numeric), ~ round(.x, 4)))
 
 print(shan_summary)
-write.csv2(shan_summary, "results/microbiome/betadiversity/shannon_summary.csv",
+write.csv2(shan_summary, "results/2_salt3study/betadiversity/shannon_summary.csv",
            row.names = FALSE)
 
-message("Done. Plots and tables written to results/microbiome/betadiversity/")
+message("Done. Plots and tables written to results/2_salt3study/betadiversity/")
 
 # ── Delta Bray-Curtis (within-person LSD → HSD distance) ──────────────────────
 # For each participant: extract the Bray-Curtis distance between their two samples.
@@ -384,7 +385,7 @@ delta_bray <- data_long %>%
     )
 
 saveRDS(delta_bray, "data/processed_data/braydistance_delta_LSD_HSD.rds")
-write.csv2(delta_bray, "results/microbiome/betadiversity/braydistance_delta.csv",
+write.csv2(delta_bray, "results/2_salt3study/betadiversity/braydistance_delta.csv",
            row.names = FALSE)
 
 cat(sprintf("\nDelta Bray-Curtis — n = %d participants\n", nrow(delta_bray)))
@@ -410,7 +411,7 @@ cat(sprintf("Wilcoxon test eGFR ≥60 vs <60 ml/min: p = %s\n", fmt_p(wt$p.value
     theme_Publication() +
     theme(legend.position = "none"))
 
-ggsave(p_delta_bray, filename = "results/microbiome/betadiversity/delta_braycurtis.pdf",
+ggsave(p_delta_bray, filename = "results/2_salt3study/betadiversity/delta_braycurtis.pdf",
        width = 5, height = 5, device = cairo_pdf)
 
 message("Delta Bray-Curtis done.")
@@ -469,7 +470,7 @@ p_carryover_bray <- ggplot(delta_bray_seq,
     theme(legend.position = "none")
 
 ggsave(p_carryover_bray,
-       filename = "results/microbiome/betadiversity/carryover_delta_braycurtis.pdf",
+       filename = "results/2_salt3study/betadiversity/carryover_delta_braycurtis.pdf",
        width = 5, height = 5, device = cairo_pdf)
 
 # (2) PERMANOVA with visit × sequence interaction — community-level carryover test
@@ -492,7 +493,7 @@ carryover_summary <- tibble(
     p_value = round(perm_carryover[, "Pr(>F)"],  4)
 ) %>% filter(!is.na(p_value))
 write.csv2(carryover_summary,
-           "results/microbiome/betadiversity/carryover_permanova.csv",
+           "results/2_salt3study/betadiversity/carryover_permanova.csv",
            row.names = FALSE)
 
 message("Carryover (Bray-Curtis) analysis done.")
@@ -581,7 +582,7 @@ p_corr_panel <- ggarrange(p_cor_map, p_cor_sys, p_cor_dia, p_ss_bray,
                            legend        = "bottom",
                            nrow = 2, ncol = 2)
 ggsave(p_corr_panel,
-       filename = "results/microbiome/betadiversity/deltabray_vs_deltabp.pdf",
+       filename = "results/2_salt3study/betadiversity/deltabray_vs_deltabp.pdf",
        width = 10, height = 9, device = cairo_pdf)
 
 # ── Correlation summary table ──────────────────────────────────────────────────
@@ -601,7 +602,7 @@ cor_summary <- tibble(
 
 print(cor_summary)
 write.csv2(cor_summary,
-           "results/microbiome/betadiversity/correlation_deltabray_deltabp.csv",
+           "results/2_salt3study/betadiversity/correlation_deltabray_deltabp.csv",
            row.names = FALSE)
 
 message("Δ Bray-Curtis vs Δ BP correlations done.")

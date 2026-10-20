@@ -74,7 +74,7 @@ fmt_p <- function(p) {
     format(round(p, 3), nsmall = 3)
 }
 
-dir.create("results/microbiome/bp_microbiome", recursive = TRUE, showWarnings = FALSE)
+dir.create("results/3_saltbeam/bp_microbiome", recursive = TRUE, showWarnings = FALSE)
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 1 — SALT-3 HEALTHY
@@ -300,14 +300,14 @@ for (bp_var in names(bp_outcomes)) {
 
     all_results[[bp_var]] <- res
     write.csv2(res,
-               sprintf("results/microbiome/bp_microbiome/lm_%s.csv", bp_var),
+               sprintf("results/3_saltbeam/bp_microbiome/lm_%s.csv", bp_var),
                row.names = FALSE)
     cat(sprintf("  Saved lm_%s.csv — %d species, %d significant (p<0.05)\n",
                 bp_var, nrow(res), sum(res$pval < 0.05, na.rm = TRUE)))
 }
 
 res_combined <- bind_rows(all_results)
-write.csv2(res_combined, "results/microbiome/bp_microbiome/lm_all_outcomes.csv",
+write.csv2(res_combined, "results/3_saltbeam/bp_microbiome/lm_all_outcomes.csv",
            row.names = FALSE)
 cat(sprintf("\nSaved lm_all_outcomes.csv — %d rows total\n", nrow(res_combined)))
 
@@ -367,7 +367,7 @@ for (bp_var in names(all_results)) {
                          bp_var, bp_label, sig_pos$pval[i], sig_pos$qval[i]))
         arrange_and_save(
             plist,
-            sprintf("results/microbiome/bp_microbiome/scatter_%s_positive.pdf", bp_var)
+            sprintf("results/3_saltbeam/bp_microbiome/scatter_%s_positive.pdf", bp_var)
         )
     }
 
@@ -377,9 +377,9 @@ for (bp_var in names(all_results)) {
                          bp_var, bp_label, sig_neg$pval[i], sig_neg$qval[i]))
         arrange_and_save(
             plist,
-            sprintf("results/microbiome/bp_microbiome/scatter_%s_negative.pdf", bp_var)
+            sprintf("results/3_saltbeam/bp_microbiome/scatter_%s_negative.pdf", bp_var)
         )
     }
 }
 
-message("\nDone. Results written to results/microbiome/bp_microbiome/")
+message("\nDone. Results written to results/3_saltbeam/bp_microbiome/")
