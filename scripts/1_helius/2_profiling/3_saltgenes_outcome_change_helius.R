@@ -13,7 +13,7 @@
 # cohort as 2_saltgenes_reproducibility_helius.R) —
 #   predictor  = baseline log10 gene abundance (RPKM-like), same
 #                osmoadaptation gene panel as 1a/1b
-#   continuous outcomes: lm(followup_y ~ x + baseline_y + Age) — an
+#   continuous outcomes: lm(followup_y ~ x + baseline_y + Age + Sex + EthnicityTot) — an
 #     ANCOVA on the follow-up value, adjusting for the participant's own
 #     baseline value. This is algebraically identical to
 #     regressing the raw change score (followup_y - baseline_y) on the same
@@ -24,7 +24,7 @@
 #     predictor. Plots show the raw delta for interpretability; the model
 #     itself is the ANCOVA form.
 #   binary outcomes: incident-case design, restricted to participants
-#     without the condition at baseline — glm(followup_y ~ x + Age,
+#     without the condition at baseline — glm(followup_y ~ x + Age + Sex + EthnicityTot,
 #     family = binomial) — "does baseline gene abundance predict who newly
 #     develops the condition by follow-up".
 #   Age is the participant's baseline value throughout.
@@ -94,7 +94,16 @@ genes_wide <- read_tsv("data/HELIUS/profile_gene_counts.tsv", show_col_types = F
     pivot_longer(-gene, names_to = "sampleID", values_to = "value") %>%
     pivot_wider(names_from = gene, values_from = value)
 
+min_precision <- 0.7
+genes_in_matrix <- setdiff(names(genes_wide), "sampleID")
+genes_low_prec  <- read_tsv("data/refdb_v8_method_summary.tsv", show_col_types = FALSE) %>%
+    filter(method == "diamond", family %in% genes_in_matrix, precision < min_precision) %>%
+    pull(family)
+genes_wide    <- genes_wide %>% select(-all_of(genes_low_prec))
 gene_cols_all <- setdiff(names(genes_wide), "sampleID")
+cat(sprintf("Dropped %d gene(s) with DIAMOND precision < %.1f: %s\n", length(genes_low_prec),
+            min_precision, paste(sort(genes_low_prec), collapse = ", ")))
+cat(sprintf("Gene panel after precision filter: %d\n", length(gene_cols_all)))
 
 df <- clin %>% inner_join(genes_wide, by = "sampleID")
 
@@ -177,7 +186,7 @@ binary_outcomes <- list(
 outcome_cols <- c(names(continuous_outcomes), names(binary_outcomes))
 
 base_wide <- df_base %>%
-    select(ID, Age, AntiHT, all_of(outcome_cols), starts_with("log_")) %>%
+    select(ID, Age, Sex, EthnicityTot, AntiHT, all_of(outcome_cols), starts_with("log_")) %>%
     rename_with(~ paste0("base_", .), c(AntiHT, all_of(outcome_cols)))
 
 fup_wide <- df %>%
@@ -196,8 +205,8 @@ cat(sprintf("Analysis sample (paired, gene panel derived): %d participants\n", n
 # "Yes" case is meant to include people who are being treated for it.
 bp_outcomes <- c("SBP", "DBP", "MAP")
 
-# model: continuous -> lm(fup_y ~ x + base_y + Age), ANCOVA
-#        binary     -> glm(fup_y ~ x + Age, binomial),
+# model: continuous -> lm(fup_y ~ x + base_y + Age + Sex + EthnicityTot), ANCOVA
+#        binary     -> glm(fup_y ~ x + Age + Sex + EthnicityTot, binomial),
 #                       restricted to base_y == "No" (incident cases only)
 # key term throughout: x
 fit_gene_change_model <- function(wide, gene_col, outcome, binary) {
@@ -207,22 +216,22 @@ fit_gene_change_model <- function(wide, gene_col, outcome, binary) {
     if (binary) {
         d <- wide %>%
             filter(.data[[base_col]] == "No") %>%
-            transmute(x = .data[[gene_col]], y = .data[[fup_col]], Age) %>%
-            filter(!is.na(x), !is.na(y), !is.na(Age))
+            transmute(x = .data[[gene_col]], y = .data[[fup_col]], Age, Sex, EthnicityTot) %>%
+            drop_na()
         if (nrow(d) < 20 || n_distinct(d$y) < 2) return(NULL)
         p_col <- "Pr(>|z|)"
-        fit <- tryCatch(glm(y ~ x + Age, data = d, family = binomial),
+        fit <- tryCatch(glm(y ~ x + Age + Sex + EthnicityTot, data = d, family = binomial),
                          error = function(e) NULL)
     } else {
         d <- wide
         if (outcome %in% bp_outcomes) d <- d %>% filter(base_AntiHT == "No", fup_AntiHT == "No")
         d <- d %>%
             transmute(x = .data[[gene_col]], y = .data[[fup_col]], y_base = .data[[base_col]],
-                       Age) %>%
-            filter(!is.na(x), !is.na(y), !is.na(y_base), !is.na(Age))
+                       Age, Sex, EthnicityTot) %>%
+            drop_na()
         if (nrow(d) < 20) return(NULL)
         p_col <- "Pr(>|t|)"
-        fit <- tryCatch(lm(y ~ x + y_base + Age, data = d),
+        fit <- tryCatch(lm(y ~ x + y_base + Age + Sex + EthnicityTot, data = d),
                          error = function(e) NULL)
     }
     if (is.null(fit)) return(NULL)

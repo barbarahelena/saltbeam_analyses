@@ -13,7 +13,7 @@
 #                gene_richness = count of distinct genes detected (>0 RPKM)
 #                                 — breadth of the repertoire ("how many")
 #   outcome    = follow-up BP / cardiometabolic value
-#   model      = lm(y ~ x + Age)
+#   model      = lm(y ~ x + Age + Sex + EthnicityTot)
 #                (glm, family = binomial, for the binary outcomes)
 #
 # Gene panel: same pooled-detection filter (>=10% of samples) as
@@ -78,7 +78,16 @@ genes_wide <- read_tsv("data/HELIUS/profile_gene_counts.tsv", show_col_types = F
     pivot_longer(-gene, names_to = "sampleID", values_to = "value") %>%
     pivot_wider(names_from = gene, values_from = value)
 
+min_precision <- 0.7
+genes_in_matrix <- setdiff(names(genes_wide), "sampleID")
+genes_low_prec  <- read_tsv("data/refdb_v8_method_summary.tsv", show_col_types = FALSE) %>%
+    filter(method == "diamond", family %in% genes_in_matrix, precision < min_precision) %>%
+    pull(family)
+genes_wide    <- genes_wide %>% select(-all_of(genes_low_prec))
 gene_cols_all <- setdiff(names(genes_wide), "sampleID")
+cat(sprintf("Dropped %d gene(s) with DIAMOND precision < %.1f: %s\n", length(genes_low_prec),
+            min_precision, paste(sort(genes_low_prec), collapse = ", ")))
+cat(sprintf("Gene panel after precision filter: %d\n", length(gene_cols_all)))
 
 df <- clin %>%
     inner_join(genes_wide, by = "sampleID") %>%
@@ -167,20 +176,20 @@ is_binary <- setNames(c(rep(FALSE, length(continuous_outcomes)), rep(TRUE, lengt
 # whose "Yes" case is meant to include people who are being treated for it.
 bp_outcomes <- c("SBP", "DBP", "MAP")
 
-# model: y ~ x + Age ; key term: x
+# model: y ~ x + Age + Sex + EthnicityTot ; key term: x
 fit_pred_model <- function(df, pred, outcome, binary) {
     p_col <- if (binary) "Pr(>|z|)" else "Pr(>|t|)"
     df$y  <- df[[outcome]]
     df$x  <- df[[pred]]
-    df    <- df %>% filter(!is.na(y), !is.na(x))
+    df    <- df %>% filter(!is.na(y), !is.na(x), !is.na(Age), !is.na(Sex), !is.na(EthnicityTot))
     if (outcome %in% bp_outcomes) df <- df %>% filter(AntiHT == "No")
     if (nrow(df) < 20) return(NULL)
 
     fit <- tryCatch(
         if (binary) {
-            glm(y ~ x + Age, data = df, family = binomial)
+            glm(y ~ x + Age + Sex + EthnicityTot, data = df, family = binomial)
         } else {
-            lm(y ~ x + Age, data = df)
+            lm(y ~ x + Age + Sex + EthnicityTot, data = df)
         },
         error = function(e) NULL
     )

@@ -10,7 +10,7 @@
 #   predictor  = per-gene log10 abundance (RPKM-like), same osmoadaptation
 #                gene panel as the SALT-3/BEAM scripts (3_saltgenes_persample.R)
 #   outcome    = follow-up BP / cardiometabolic value
-#   model      = lm(y ~ x + Age), adjusted, AND
+#   model      = lm(y ~ x + Age + Sex + EthnicityTot), adjusted, AND
 #                lm(y ~ x), unadjusted — fit on the same complete-case sample
 #                as the adjusted model (Age non-missing required either
 #                way), so any difference between the two is attributable to
@@ -82,7 +82,16 @@ genes_wide <- read_tsv("data/HELIUS/profile_gene_counts.tsv", show_col_types = F
     pivot_longer(-gene, names_to = "sampleID", values_to = "value") %>%
     pivot_wider(names_from = gene, values_from = value)
 
+min_precision <- 0.7
+genes_in_matrix <- setdiff(names(genes_wide), "sampleID")
+genes_low_prec  <- read_tsv("data/refdb_v8_method_summary.tsv", show_col_types = FALSE) %>%
+    filter(method == "diamond", family %in% genes_in_matrix, precision < min_precision) %>%
+    pull(family)
+genes_wide    <- genes_wide %>% select(-all_of(genes_low_prec))
 gene_cols_all <- setdiff(names(genes_wide), "sampleID")
+cat(sprintf("Dropped %d gene(s) with DIAMOND precision < %.1f: %s\n", length(genes_low_prec),
+            min_precision, paste(sort(genes_low_prec), collapse = ", ")))
+cat(sprintf("Gene panel after precision filter: %d\n", length(gene_cols_all)))
 
 df <- clin %>%
     inner_join(genes_wide, by = "sampleID") %>%
@@ -159,7 +168,7 @@ binary_outcomes <- list(
 # whose "Yes" case is meant to include people who are being treated for it.
 bp_outcomes <- c("SBP", "DBP", "MAP")
 
-# model: y ~ x + Age (adjusted) or y ~ x (unadjusted) ;
+# model: y ~ x + Age + Sex + EthnicityTot (adjusted) or y ~ x (unadjusted) ;
 # key term: x. Both variants use the same complete-case filter (Age
 # non-missing) even when unadjusted, so n matches across the two and any
 # difference is due to adjustment, not a different subsample.
@@ -167,11 +176,11 @@ fit_gene_model <- function(df, gene_col, outcome, binary, adjust = TRUE) {
     p_col <- if (binary) "Pr(>|z|)" else "Pr(>|t|)"
     df$y  <- df[[outcome]]
     df$x  <- df[[gene_col]]
-    df    <- df %>% filter(!is.na(y), !is.na(x), !is.na(Age))
+    df    <- df %>% filter(!is.na(y), !is.na(x), !is.na(Age), !is.na(Sex), !is.na(EthnicityTot))
     if (outcome %in% bp_outcomes) df <- df %>% filter(AntiHT == "No")
     if (nrow(df) < 20) return(NULL)
 
-    form <- if (adjust) y ~ x + Age else y ~ x
+    form <- if (adjust) y ~ x + Age + Sex + EthnicityTot else y ~ x
     fit <- tryCatch(
         if (binary) {
             glm(form, data = df, family = binomial)

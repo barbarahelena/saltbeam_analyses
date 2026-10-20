@@ -88,7 +88,15 @@ genes_salt <- read_gene_profile("data/SALT/profile_gene_counts.tsv")
 genes_beam <- read_gene_profile("data/BEAM/profile_gene_counts.tsv")
 
 df_genes <- bind_rows(genes_salt, genes_beam)
+min_precision <- 0.7
+genes_low_prec <- read_tsv("data/refdb_v8_method_summary.tsv", show_col_types = FALSE) %>%
+    filter(method == "diamond", family %in% names(df_genes), precision < min_precision) %>%
+    pull(family)
+df_genes      <- df_genes %>% select(-all_of(genes_low_prec))
 gene_cols_all <- setdiff(names(df_genes), "sample_id")
+cat(sprintf("Dropped %d gene(s) with DIAMOND precision < %.1f: %s\n", length(genes_low_prec),
+            min_precision, paste(sort(genes_low_prec), collapse = ", ")))
+cat(sprintf("Gene panel after precision filter: %d\n", length(gene_cols_all)))
 mat_full <- df_genes %>% column_to_rownames("sample_id")
 
 gene_meta <- tibble(sample_id = rownames(mat_full)) %>%

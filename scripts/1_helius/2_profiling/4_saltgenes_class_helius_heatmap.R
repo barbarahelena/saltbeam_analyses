@@ -17,7 +17,7 @@
 #               class-level analogue of 2a/2b's gene_load, computed per
 #               class instead of pooled across the whole panel
 #   outcome   = BP / cardiometabolic value at that visit
-#   model     = lm(y ~ x + Age), adjusted
+#   model     = lm(y ~ x + Age + Sex + EthnicityTot), adjusted
 #               (glm, family = binomial, for the binary outcomes)
 #
 # Gene -> class map: reused from gene_class_map in
@@ -150,15 +150,15 @@ fit_class_model <- function(df, class_col, outcome, binary) {
     p_col <- if (binary) "Pr(>|z|)" else "Pr(>|t|)"
     df$y  <- df[[outcome]]
     df$x  <- df[[class_col]]
-    df    <- df %>% filter(!is.na(y), !is.na(x))
+    df    <- df %>% filter(!is.na(y), !is.na(x), !is.na(Age), !is.na(Sex), !is.na(EthnicityTot))
     if (outcome %in% bp_outcomes) df <- df %>% filter(AntiHT == "No")
     if (nrow(df) < 20) return(NULL)
 
     fit <- tryCatch(
         if (binary) {
-            glm(y ~ x + Age, data = df, family = binomial)
+            glm(y ~ x + Age + Sex + EthnicityTot, data = df, family = binomial)
         } else {
-            lm(y ~ x + Age, data = df)
+            lm(y ~ x + Age + Sex + EthnicityTot, data = df)
         },
         error = function(e) NULL
     )
@@ -197,7 +197,16 @@ process_timepoint <- function(tp_filter, tp_label) {
         pivot_longer(-gene, names_to = "sampleID", values_to = "value") %>%
         pivot_wider(names_from = gene, values_from = value)
 
+    min_precision <- 0.7
+    genes_in_matrix <- setdiff(names(genes_wide), "sampleID")
+    genes_low_prec  <- read_tsv("data/refdb_v8_method_summary.tsv", show_col_types = FALSE) %>%
+        filter(method == "diamond", family %in% genes_in_matrix, precision < min_precision) %>%
+        pull(family)
+    genes_wide    <- genes_wide %>% select(-all_of(genes_low_prec))
     gene_cols_all <- setdiff(names(genes_wide), "sampleID")
+    cat(sprintf("Dropped %d gene(s) with DIAMOND precision < %.1f: %s\n", length(genes_low_prec),
+                min_precision, paste(sort(genes_low_prec), collapse = ", ")))
+    cat(sprintf("Gene panel after precision filter: %d\n", length(gene_cols_all)))
 
     df <- clin %>%
         inner_join(genes_wide, by = "sampleID") %>%
