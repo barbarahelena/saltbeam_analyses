@@ -80,12 +80,12 @@ min_carriage   <- 0.5  # fraction of a taxon's bins carrying the gene
 
 housekeeping_genes <- c("galE", "murB")
 
-# Genes whose v8 HMM cutoff has F1 < 0.6 (refdb/v8/hmms/cutoff_manifest.tsv)
+# Genes whose v8 HMM cutoff has F1 < 0.6 (data/refdb_v8_method_summary.tsv, method = hmm)
 # are annotated too unreliably to interpret and are dropped from the panel.
 # Same rule as scripts/2_trials/4_annotation/4_saltgenes_assembly.R.
 min_hmm_f1 <- 0.6
-genes_excluded <- read_tsv("data/refdb_v8_cutoff_manifest.tsv", show_col_types = FALSE) %>%
-    filter(f1_at_cutoff < min_hmm_f1) %>%
+genes_excluded <- read_tsv("data/refdb_v8_method_summary.tsv", show_col_types = FALSE) %>%
+    filter(method == "hmm", f1 < min_hmm_f1) %>%
     pull(family)
 
 bin_hq <- read_csv2(file.path(out_dir, "bin_annotation_merged.csv"), show_col_types = FALSE) %>%

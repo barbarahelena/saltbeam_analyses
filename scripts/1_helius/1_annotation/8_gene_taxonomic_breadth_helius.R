@@ -71,12 +71,12 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
 out_dir <- "results/1_helius/saltgenes_assembly_helius"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
-# Genes whose v8 HMM cutoff has F1 < 0.6 (refdb/v8/hmms/cutoff_manifest.tsv)
+# Genes whose v8 HMM cutoff has F1 < 0.6 (data/refdb_v8_method_summary.tsv, method = hmm)
 # are annotated too unreliably to interpret and are dropped from the panel.
 # Same rule as scripts/2_trials/4_annotation/4_saltgenes_assembly.R.
 min_hmm_f1 <- 0.6
-genes_excluded <- read_tsv("data/refdb_v8_cutoff_manifest.tsv", show_col_types = FALSE) %>%
-    filter(f1_at_cutoff < min_hmm_f1) %>%
+genes_excluded <- read_tsv("data/refdb_v8_method_summary.tsv", show_col_types = FALSE) %>%
+    filter(method == "hmm", f1 < min_hmm_f1) %>%
     pull(family)
 tax_ranks <- c("phylum", "family", "genus", "species")
 

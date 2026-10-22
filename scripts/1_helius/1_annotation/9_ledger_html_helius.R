@@ -21,8 +21,8 @@ out_dir <- "results/1_helius/saltgenes_assembly_helius"
 max_family_colours <- 50
 
 min_hmm_f1 <- 0.6
-genes_excluded <- read_tsv("data/refdb_v8_cutoff_manifest.tsv", show_col_types = FALSE) %>%
-    filter(f1_at_cutoff < min_hmm_f1) %>%
+genes_excluded <- read_tsv("data/refdb_v8_method_summary.tsv", show_col_types = FALSE) %>%
+    filter(method == "hmm", f1 < min_hmm_f1) %>%
     pull(family)
 
 bin_hq <- read_csv2(file.path(out_dir, "bin_annotation_merged.csv"), show_col_types = FALSE) %>%

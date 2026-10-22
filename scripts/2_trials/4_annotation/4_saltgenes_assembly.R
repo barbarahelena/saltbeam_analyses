@@ -58,12 +58,12 @@ dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 # ══════════════════════════════════════════════════════════════════════════════
 
 # ── Gene x assembly tables, long format, tagged by study ──────────────────────
-# Genes whose v8 HMM cutoff has F1 < 0.6 (refdb/v8/hmms/cutoff_manifest.tsv)
+# Genes whose v8 HMM cutoff has F1 < 0.6 (data/refdb_v8_method_summary.tsv, method = hmm)
 # are annotated too unreliably to interpret and are dropped from the panel.
 # Same rule as the HELIUS assembly scripts (scripts/1_helius/1_annotation/).
 min_hmm_f1 <- 0.6
-genes_excluded <- read_tsv("data/refdb_v8_cutoff_manifest.tsv", show_col_types = FALSE) %>%
-    filter(f1_at_cutoff < min_hmm_f1) %>%
+genes_excluded <- read_tsv("data/refdb_v8_method_summary.tsv", show_col_types = FALSE) %>%
+    filter(method == "hmm", f1 < min_hmm_f1) %>%
     pull(family)
 
 read_gene_assembly <- function(path, study_name) {

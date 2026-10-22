@@ -82,8 +82,8 @@ min_hmm_f1           <- 0.6  # assembly layer keeps the HMM F1 rule (binary call
 # SECTION 1: LOAD & BUILD THE BIN-LEVEL TABLE
 # ══════════════════════════════════════════════════════════════════════════════
 
-genes_excluded <- read_tsv("data/refdb_v8_cutoff_manifest.tsv", show_col_types = FALSE) %>%
-    filter(f1_at_cutoff < min_hmm_f1) %>%
+genes_excluded <- read_tsv("data/refdb_v8_method_summary.tsv", show_col_types = FALSE) %>%
+    filter(method == "hmm", f1 < min_hmm_f1) %>%
     pull(family)
 
 read_gene_assembly <- function(path, study_name) {
