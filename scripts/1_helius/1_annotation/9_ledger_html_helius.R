@@ -20,13 +20,18 @@ library(jsonlite)
 out_dir <- "results/1_helius/saltgenes_assembly_helius"
 max_family_colours <- 50
 
-min_hmm_f1 <- 0.6
-genes_excluded <- read_tsv("data/refdb_v8_method_summary.tsv", show_col_types = FALSE) %>%
-    filter(method == "hmm", f1 < min_hmm_f1) %>%
-    pull(family)
+# Detector quality: scripts/detector_classes.R, which pins the annotate-scale
+# benchmark to the refdb version that built annotate_gene_counts.tsv (v9).
+# No family is dropped — the old F1 gate read
+# the PER-READ benchmark, the wrong scale for annotate, and cut 19 of 43 families
+# asymmetrically across mechanism classes. Callers that make a directional claim
+# should use genes_unusable_for("presence"|"absence") explicitly.
+source("scripts/detector_classes.R")
+source("scripts/bin_quality.R")
+genes_excluded <- character(0)
 
 bin_hq <- read_csv2(file.path(out_dir, "bin_annotation_merged.csv"), show_col_types = FALSE) %>%
-    filter(mimag_hq)
+    filter_bin_quality()
 
 df_classified <- read_tsv("data/HELIUS/annotate_gene_counts.tsv", show_col_types = FALSE) %>%
     pivot_longer(-gene, names_to = "bin_id", values_to = "value") %>%
@@ -81,8 +86,17 @@ ledger_data <- function(label_col) {
     cat(sprintf("%s: %d rows, %d gene x row cells, %d genes\n",
                 label_col, length(row_order), nrow(cells), n_distinct(cells$gene)))
 
+    # Detector trust travels with the ledger: a carrier call for a family whose
+    # cutoff sits inside its paralog score range is not the same claim as one for
+    # a cleanly separated family, and the page says which is which.
+    gene_list <- sort(unique(cells$gene))
+    det       <- detector_table()
+    gene_det  <- coalesce(det$detector_class[match(gene_list, det$family)],
+                          "uncalibrated")
+
     list(
-        genes        = sort(unique(cells$gene)),
+        genes         = gene_list,
+        gene_detector = as.list(setNames(gene_det, gene_list)),
         genus_order  = row_order,
         genus_family = as.list(setNames(family$family, family$label)),
         top_families = top_families,

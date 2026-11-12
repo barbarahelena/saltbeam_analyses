@@ -14,7 +14,7 @@
 #
 # Reads bin_annotation_merged.csv (scripts/1_helius/1_annotation/1_bin_quality_taxonomy_helius.R
 # — run that first) for bin-level quality/taxonomy, joined against
-# merged_systems.tsv. MIMAG-quality bins only (mimag_hq).
+# merged_systems.tsv. bins at the active quality tier (scripts/bin_quality.R, default HQ).
 #
 # Section 1: Load bin quality/taxonomy + systems table, apply MIMAG filter
 # Section 2: System completeness overview
@@ -25,6 +25,8 @@ library(tidyverse)
 library(ggthemes)
 library(ggsci)
 
+
+source("scripts/bin_quality.R")
 # ── Theme ──────────────────────────────────────────────────────────────────────
 theme_Publication <- function(base_size = 14, base_family = "sans") {
     library(grid)
@@ -77,10 +79,10 @@ df_sys <- read_tsv("data/HELIUS/merged_systems.tsv", show_col_types = FALSE) %>%
            ),
            status = factor(status, levels = status_levels)) %>%
     inner_join(bin_annotation, by = "bin_id") %>%
-    filter(mimag_hq)
+    filter_bin_quality()
 
 system_list <- sort(unique(df_sys$system))
-cat(sprintf("Assemblies with MIMAG medium-quality data in the systems table: %d  |  Systems: %s\n",
+cat(sprintf("Assemblies with data at the active quality tier in the systems table: %d  |  Systems: %s\n",
             n_distinct(df_sys$bin_id), paste(system_list, collapse = ", ")))
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -114,7 +116,7 @@ p_status <- system_status %>%
     scale_y_continuous(labels = scales::percent) +
     labs(x = "", y = "Assemblies (%)",
          title = "Salt-gene system completeness — HELIUS assemblies",
-         subtitle = sprintf("MIMAG medium-quality bins (n = %d)", n_distinct(df_sys$bin_id))) +
+         subtitle = sprintf("bins at the active quality tier (n = %d)", n_distinct(df_sys$bin_id))) +
     theme_Publication() +
     theme(axis.text.x = element_text(angle = 45, hjust = 1))
 

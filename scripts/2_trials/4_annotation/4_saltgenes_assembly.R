@@ -58,13 +58,14 @@ dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 # ══════════════════════════════════════════════════════════════════════════════
 
 # ── Gene x assembly tables, long format, tagged by study ──────────────────────
-# Genes whose v8 HMM cutoff has F1 < 0.6 (data/refdb_v8_method_summary.tsv, method = hmm)
-# are annotated too unreliably to interpret and are dropped from the panel.
-# Same rule as the HELIUS assembly scripts (scripts/1_helius/1_annotation/).
-min_hmm_f1 <- 0.6
-genes_excluded <- read_tsv("data/refdb_v8_method_summary.tsv", show_col_types = FALSE) %>%
-    filter(method == "hmm", f1 < min_hmm_f1) %>%
-    pull(family)
+# Detector quality: scripts/detector_classes.R, which pins the annotate-scale
+# benchmark to the refdb version that built annotate_gene_counts.tsv (v9).
+# No family is dropped — the old F1 gate read
+# the PER-READ benchmark, the wrong scale for annotate, and cut 19 of 43 families
+# asymmetrically across mechanism classes. Callers that make a directional claim
+# should use genes_unusable_for("presence"|"absence") explicitly.
+source("scripts/detector_classes.R")
+genes_excluded <- character(0)
 
 read_gene_assembly <- function(path, study_name) {
     read_tsv(path, show_col_types = FALSE) %>%
@@ -83,7 +84,7 @@ n_bins_salt <- n_distinct(genes_salt$bin_id)
 n_bins_beam <- n_distinct(genes_beam$bin_id)
 cat(sprintf("Assemblies: %d total  |  SALT3: %d  |  BEAM: %d\n",
             n_bins_salt + n_bins_beam, n_bins_salt, n_bins_beam))
-cat(sprintf("Excluded genes (v8 HMM F1 < %.1f): %s\n", min_hmm_f1, paste(genes_excluded, collapse = ", ")))
+report_detector_classes()
 
 # ── GTDB-Tk taxonomy, tagged by study ──────────────────────────────────────────
 tax_ranks <- c("domain", "phylum", "class", "order", "family", "genus", "species")

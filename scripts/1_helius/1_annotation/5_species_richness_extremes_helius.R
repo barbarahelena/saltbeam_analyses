@@ -72,23 +72,27 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
 out_dir <- "results/1_helius/saltgenes_assembly_helius"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
-# Genes whose v8 HMM cutoff has F1 < 0.6 (data/refdb_v8_method_summary.tsv, method = hmm)
-# are annotated too unreliably to interpret and are dropped from the panel.
-# Same rule as scripts/2_trials/4_annotation/4_saltgenes_assembly.R.
-min_hmm_f1 <- 0.6
-genes_excluded <- read_tsv("data/refdb_v8_method_summary.tsv", show_col_types = FALSE) %>%
-    filter(method == "hmm", f1 < min_hmm_f1) %>%
-    pull(family)
+# Detector quality: scripts/detector_classes.R, which pins the annotate-scale
+# benchmark to the refdb version that built annotate_gene_counts.tsv (v9).
+# No family is dropped — the old F1 gate read
+# the PER-READ benchmark, the wrong scale for annotate, and cut 19 of 43 families
+# asymmetrically across mechanism classes. Callers that make a directional claim
+# should use genes_unusable_for("presence"|"absence") explicitly.
+source("scripts/detector_classes.R")
+source("scripts/bin_quality.R")
+genes_excluded <- character(0)
 
 bin_annotation <- read_csv2(file.path(out_dir, "bin_annotation_merged.csv"), show_col_types = FALSE)
 
 # ── Depth filter, scoped to THIS script only ───────────────────────────────────
 bin_hq_depth <- bin_annotation %>%
-    filter(mimag_hq, coalesce(bin_depth_total, 0) >= min_bin_depth)
+    filter_bin_quality() %>%
+    filter(coalesce(bin_depth_total, 0) >= min_bin_depth)
 
-n_mimag <- sum(bin_annotation$mimag_hq)
+n_mimag <- sum(as.logical(as.character(
+    bin_annotation[[bin_quality_flag()]])), na.rm = TRUE)
 n_depth_excluded <- n_mimag - nrow(bin_hq_depth)
-cat(sprintf("MIMAG medium-quality bins: %d\n", n_mimag))
+cat(sprintf("bins at the active quality tier: %d\n", n_mimag))
 cat(sprintf("Additionally excluded by depth filter (>=%.0fx summed depth): %d\n", min_bin_depth, n_depth_excluded))
 cat(sprintf("Bins used for richness scoring: %d\n", nrow(bin_hq_depth)))
 

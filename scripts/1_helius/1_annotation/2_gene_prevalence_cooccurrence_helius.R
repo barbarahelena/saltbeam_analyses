@@ -4,8 +4,16 @@
 # Reads bin_annotation_merged.csv (scripts/1_helius/1_annotation/1_bin_quality_taxonomy_helius.R
 # — run that first) for bin-level quality/taxonomy, joined against
 # annotate_gene_counts.tsv (gene x bin RPKM-like coverage) for the
-# osmoadaptation gene panel. MIMAG-quality bins only (mimag_hq); see script 1's
+# osmoadaptation gene panel. bins at the active quality tier (scripts/bin_quality.R, default HQ); see script 1's
 # header for why depth isn't folded in here.
+#
+# Detector quality per family comes from scripts/detector_classes.R (the
+# annotate-scale benchmark). Nothing is filtered on it; every gene carries its
+# class, and only "clean" families support a prevalence number read as-is.
+#
+# Prevalence is reported against two denominators: per bin, and per distinct
+# species. Bins re-sample abundant taxa across the 476 participant co-assemblies,
+# so per-species is the denominator for claims about organisms.
 #
 # Section 1: Gene prevalence across assemblies
 # Section 2: Gene co-occurrence within assemblies (Jaccard), pooled and by phylum
@@ -46,35 +54,55 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
 out_dir <- "results/1_helius/saltgenes_assembly_helius"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
-# Genes whose v8 HMM cutoff has F1 < 0.6 (data/refdb_v8_method_summary.tsv, method = hmm)
-# are annotated too unreliably to interpret and are dropped from the panel.
-# Same rule as scripts/2_trials/4_annotation/4_saltgenes_assembly.R.
-min_hmm_f1 <- 0.6
-genes_excluded <- read_tsv("data/refdb_v8_method_summary.tsv", show_col_types = FALSE) %>%
-    filter(method == "hmm", f1 < min_hmm_f1) %>%
-    pull(family)
+# No family is dropped: every one is reported carrying the direction its number
+# can be read in. See scripts/detector_classes.R for the rule and why the old
+# F1 gate on the per-read benchmark was the wrong scale.
+source("scripts/detector_classes.R")
+source("scripts/bin_quality.R")
+
+detectors <- detector_table()
+cls <- table(detectors$detector_class)
+cat(sprintf("Detector classes: %s\n",
+            paste(sprintf("%s=%d", names(cls), as.integer(cls)), collapse = ", ")))
+cat(sprintf("NOT presence-safe (prevalence reads as an upper bound): %s\n",
+            paste(sort(genes_unusable_for("presence")), collapse = ", ")))
+cat(sprintf("NOT absence-safe (a zero may be a detector miss): %s\n",
+            paste(sort(genes_unusable_for("absence")), collapse = ", ")))
 
 bin_hq <- read_csv2(file.path(out_dir, "bin_annotation_merged.csv"), show_col_types = FALSE) %>%
-    filter(mimag_hq)
+    filter_bin_quality()
 
 df_long <- read_tsv("data/HELIUS/annotate_gene_counts.tsv", show_col_types = FALSE) %>%
     pivot_longer(-gene, names_to = "bin_id", values_to = "value") %>%
-    filter(!gene %in% genes_excluded) %>%
     mutate(present = value > 0) %>%
     inner_join(bin_hq, by = "bin_id")
 
-cat(sprintf("Excluded genes: %s\n", paste(genes_excluded, collapse = ", ")))
-cat(sprintf("Assemblies in gene panel table with MIMAG medium-quality data: %d / %d bins\n",
+cat(sprintf("Assemblies in gene panel table with data at the active quality tier: %d / %d bins\n",
             n_distinct(df_long$bin_id), ncol(read_tsv("data/HELIUS/annotate_gene_counts.tsv", n_max = 0, show_col_types = FALSE)) - 1))
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 1: GENE PREVALENCE ACROSS ASSEMBLIES
 # ══════════════════════════════════════════════════════════════════════════════
 
+# Two denominators, because they answer different questions and diverge for
+# exactly the taxa that matter. Per-BIN prevalence weights abundant organisms:
+# the HQ set is 476 participant co-assemblies of ~27 bins each, so abundant taxa
+# are re-sampled across participants (UBA11524 in 165 bins, Escherichia in 97).
+# Per-SPECIES prevalence counts each distinct taxon once and is the right
+# denominator for any claim about organisms rather than about assemblies.
+named_species <- function(x) !is.na(x) & x != "" & x != "s__"
+n_species_total <- n_distinct(df_long$species[named_species(df_long$species)])
+
 gene_prevalence <- df_long %>%
     group_by(gene) %>%
-    summarise(n_present = sum(present), n_total = n(), .groups = "drop") %>%
-    mutate(prevalence = n_present / n_total) %>%
+    summarise(n_present = sum(present),
+              n_total   = n(),
+              n_species_present = n_distinct(species[present & named_species(species)]),
+              .groups = "drop") %>%
+    mutate(prevalence         = n_present / n_total,
+           n_species_total    = n_species_total,
+           prevalence_species = n_species_present / n_species_total) %>%
+    annotate_detector_class("gene") %>%
     arrange(desc(prevalence))
 
 write.csv2(gene_prevalence, file.path(out_dir, "gene_prevalence.csv"), row.names = FALSE)
@@ -84,12 +112,23 @@ gene_order <- gene_prevalence$gene
 
 p_prev <- gene_prevalence %>%
     mutate(gene = factor(gene, levels = gene_order)) %>%
-    ggplot(aes(x = gene, y = prevalence)) +
-    geom_col(fill = "#1F77B4FF", width = 0.6, alpha = 0.85) +
+    mutate(detector_class = factor(detector_class,
+               levels = c("clean", "presence_safe", "absence_safe",
+                          "specificity_untested", "neither"))) %>%
+    ggplot(aes(x = gene, y = prevalence, fill = detector_class)) +
+    geom_col(width = 0.6, alpha = 0.9) +
     scale_y_continuous(labels = scales::percent) +
+    scale_fill_manual(values = c(clean = "#1F77B4FF", presence_safe = "#2CA02CFF",
+                                 absence_safe = "#FF7F0EFF",
+                                 specificity_untested = "#9467BDFF",
+                                 neither = "#BBBBBBFF"),
+                      drop = FALSE, name = "Detector") +
     labs(x = "", y = "Assemblies carrying gene (%)",
-         title = "Salt-gene prevalence across HELIUS assemblies",
-         subtitle = sprintf("MIMAG medium-quality bins (n = %d)", n_distinct(df_long$bin_id))) +
+         title = "Osmoadaptation gene prevalence across HELIUS assemblies",
+         subtitle = sprintf(paste0("bins at the active quality tier (n = %d). Bars are shaded by what the ",
+                                   "number supports:\nonly 'clean' reads as prevalence; ",
+                                   "'absence_safe' and 'neither' are inflated by paralogs."),
+                            n_distinct(df_long$bin_id))) +
     theme_Publication() +
     theme(axis.text.x = element_text(angle = 45, hjust = 1))
 

@@ -4,7 +4,7 @@
 # Reads bin_annotation_merged.csv (scripts/1_helius/1_annotation/1_bin_quality_taxonomy_helius.R
 # — run that first) for bin-level quality/taxonomy, joined against
 # annotate_gene_counts.tsv for the osmoadaptation gene panel. MIMAG-quality
-# bins only (mimag_hq), same filter as scripts 2-4/6-7.
+# bins at the active quality tier (scripts/bin_quality.R, default HQ), same filter as scripts 2-4/6-7.
 #
 # This is the gene-centric complement to
 # scripts/1_helius/1_annotation/5_species_richness_extremes_helius.R (which
@@ -71,17 +71,19 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
 out_dir <- "results/1_helius/saltgenes_assembly_helius"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
-# Genes whose v8 HMM cutoff has F1 < 0.6 (data/refdb_v8_method_summary.tsv, method = hmm)
-# are annotated too unreliably to interpret and are dropped from the panel.
-# Same rule as scripts/2_trials/4_annotation/4_saltgenes_assembly.R.
-min_hmm_f1 <- 0.6
-genes_excluded <- read_tsv("data/refdb_v8_method_summary.tsv", show_col_types = FALSE) %>%
-    filter(method == "hmm", f1 < min_hmm_f1) %>%
-    pull(family)
+# Detector quality: scripts/detector_classes.R, which pins the annotate-scale
+# benchmark to the refdb version that built annotate_gene_counts.tsv (v9).
+# No family is dropped — the old F1 gate read
+# the PER-READ benchmark, the wrong scale for annotate, and cut 19 of 43 families
+# asymmetrically across mechanism classes. Callers that make a directional claim
+# should use genes_unusable_for("presence"|"absence") explicitly.
+source("scripts/detector_classes.R")
+source("scripts/bin_quality.R")
+genes_excluded <- character(0)
 tax_ranks <- c("phylum", "family", "genus", "species")
 
 bin_hq <- read_csv2(file.path(out_dir, "bin_annotation_merged.csv"), show_col_types = FALSE) %>%
-    filter(mimag_hq)
+    filter_bin_quality()
 
 df_long <- read_tsv("data/HELIUS/annotate_gene_counts.tsv", show_col_types = FALSE) %>%
     pivot_longer(-gene, names_to = "bin_id", values_to = "value") %>%
@@ -96,7 +98,7 @@ gene_cols <- unique(df_long$gene)
 n_total_by_rank <- set_names(tax_ranks) %>%
     map_int(~ n_distinct(bin_hq[[.x]], na.rm = TRUE))
 
-cat("Classified taxa among MIMAG medium-quality bins (breadth denominators):\n")
+cat("Classified taxa among bins at the active quality tier (breadth denominators):\n")
 walk2(names(n_total_by_rank), n_total_by_rank, ~ cat(sprintf("  %-8s %d\n", .x, .y)))
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -144,7 +146,7 @@ p_breadth <- gene_breadth %>%
     scale_y_continuous(labels = scales::percent) +
     labs(x = "", y = "Classified taxa carrying gene (%)",
          title = "Taxonomic breadth per salt gene — HELIUS assemblies",
-         subtitle = "Genes ordered by number of genera carrying them (MIMAG medium-quality bins)") +
+         subtitle = "Genes ordered by number of genera carrying them (bins at the active quality tier)") +
     theme_Publication() +
     theme(axis.text.x = element_text(angle = 45, hjust = 1, size = 9), strip.text = element_text(face = "bold"))
 

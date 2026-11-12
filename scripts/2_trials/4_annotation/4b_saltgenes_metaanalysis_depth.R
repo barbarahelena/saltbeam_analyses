@@ -52,13 +52,14 @@ dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 # DATA LOADING — same as scripts/2_trials/4_annotation/4_saltgenes_assembly.R Sections 1-4
 # ══════════════════════════════════════════════════════════════════════════════
 
-# Genes whose v8 HMM cutoff has F1 < 0.6 (data/refdb_v8_method_summary.tsv, method = hmm)
-# are annotated too unreliably to interpret and are dropped from the panel.
-# Same rule as the HELIUS assembly scripts (scripts/1_helius/1_annotation/).
-min_hmm_f1 <- 0.6
-genes_excluded <- read_tsv("data/refdb_v8_method_summary.tsv", show_col_types = FALSE) %>%
-    filter(method == "hmm", f1 < min_hmm_f1) %>%
-    pull(family)
+# Detector quality: scripts/detector_classes.R, which pins the annotate-scale
+# benchmark to the refdb version that built annotate_gene_counts.tsv (v9).
+# No family is dropped — the old F1 gate read
+# the PER-READ benchmark, the wrong scale for annotate, and cut 19 of 43 families
+# asymmetrically across mechanism classes. Callers that make a directional claim
+# should use genes_unusable_for("presence"|"absence") explicitly.
+source("scripts/detector_classes.R")
+genes_excluded <- character(0)
 
 read_gene_assembly <- function(path, study_name) {
     read_tsv(path, show_col_types = FALSE) %>%
@@ -96,7 +97,7 @@ gene_cols  <- unique(df_long$gene)
 core_genes <- setdiff(gene_cols, c("galE", "murB"))
 
 cat(sprintf("Assemblies: %d total  |  Core salt genes: %d\n", n_distinct(paste(df_long$bin_id, df_long$study)), length(core_genes)))
-cat(sprintf("Excluded genes (v8 HMM F1 < %.1f): %s\n", min_hmm_f1, paste(genes_excluded, collapse = ", ")))
+report_detector_classes()
 
 # Functional-class grouping of the full core gene panel (identical to
 # scripts/2_trials/4_annotation/4_saltgenes_assembly.R). Glycine betaine is split by

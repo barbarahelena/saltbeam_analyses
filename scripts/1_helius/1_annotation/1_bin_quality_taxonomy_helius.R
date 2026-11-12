@@ -25,23 +25,25 @@
 # as a join key for scripts that want to link assembly-level findings to
 # clinicaldata_long.RDS; no outcome testing is done here.
 #
-# QC columns saved (mimag_hq, depth_ok, pass_qc) are informational — this
-# script does NOT decide which downstream analyses use which filter.
-# scripts/1_helius/1_annotation/{2,3,4,6}_*.R use mimag_hq only (completeness
-# + contamination); only 5_species_richness_extremes_helius.R additionally
-# applies the depth filter (depth_ok), scoped to that one analysis, because
-# that was the specific ask it was added for — see that script's header.
+# QC columns saved (mimag_medium, mimag_hq, depth_ok, pass_qc) are
+# informational — this script does NOT decide which downstream analyses use
+# which filter. Downstream scripts select a tier through
+# scripts/bin_quality.R, which defaults to HQ; only
+# 5_species_richness_extremes_helius.R additionally applies the depth filter
+# (depth_ok), scoped to that one analysis.
 #
 # Section 1: Load & merge CheckM2 + GTDB-Tk + bin depth across the three
 #            assembly batches; attach co-assembly group -> participant/sample
 # Section 2: Bin quality overview (completeness/contamination, MIMAG filter;
 #            depth reported but not folded into the shared bin_hq)
-# Section 3: Taxonomic composition (classified, MIMAG-quality bins)
+# Section 3: Taxonomic composition (classified, bins at the active quality tier)
 
 library(tidyverse)
 library(ggthemes)
 library(ggsci)
 
+
+source("scripts/bin_quality.R")
 # ── Theme ──────────────────────────────────────────────────────────────────────
 theme_Publication <- function(base_size = 14, base_family = "sans") {
     library(grid)
@@ -74,10 +76,30 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
 out_dir <- "results/1_helius/saltgenes_assembly_helius"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
-# MIMAG medium-quality threshold — same convention as
-# scripts/2_trials/4_annotation/4a_linda_species_assembly.R Section 1.
-min_completeness  <- 50
-max_contamination <- 10
+# Two MIMAG tiers, both written out, so downstream scripts declare which bar
+# they stand on instead of inheriting one from a misleading name. Until now a
+# single flag called `mimag_hq` held the MEDIUM thresholds (>=50 / <10), which
+# the stdout line below correctly described as medium-quality — code and output
+# disagreeing is how a methods section ends up claiming high-quality bins it
+# never used.
+#
+# HQ is the primary bar now. The reason is completeness, not contamination:
+# filtering to >90% raises prevalence across the panel (mscL +9.2, mazG +7.8,
+# galE +7.0 points) because less-complete bins lack genes they actually carry,
+# and that deflation is uneven across families — strongest in the mid-prevalence
+# range, negligible for the near-universal and the rare. The medium set
+# therefore distorts exactly the between-family comparison the analysis makes.
+# Contamination turns out not to drive false presence here: tightening it
+# produces no drop above 0.9 points for any family.
+#
+# Medium stays available as the reported sensitivity tier (see
+# scripts/bin_quality.R), because the HQ set loses 1214 -> 720 species and the
+# bins it drops are not random: they skew to lower-abundance, uncultured
+# lineages, so taxonomic-breadth questions are better served by medium.
+min_completeness_medium  <- 50
+max_contamination_medium <- 10
+min_completeness_hq      <- 90
+max_contamination_hq     <- 5
 
 # Very low bar — just enough to require SOME measured coverage support for
 # the bin, not a real coverage-adequacy threshold. bin_depths_summary_*.tsv
@@ -178,15 +200,23 @@ cat(sprintf("Classified (GTDB-Tk, domain or genus assigned): %d / %d (%.1f%%)\n"
 # ══════════════════════════════════════════════════════════════════════════════
 
 bin_annotation <- bin_annotation %>%
-    mutate(mimag_hq = completeness >= min_completeness & contamination < max_contamination,
-           depth_ok = coalesce(bin_depth_total, 0) >= min_bin_depth,
-           pass_qc  = mimag_hq & depth_ok)
+    mutate(mimag_medium = completeness >= min_completeness_medium &
+                          contamination <  max_contamination_medium,
+           mimag_hq     = completeness >  min_completeness_hq &
+                          contamination <  max_contamination_hq,
+           depth_ok     = coalesce(bin_depth_total, 0) >= min_bin_depth,
+           pass_qc      = mimag_hq & depth_ok)
 
+n_medium <- sum(bin_annotation$mimag_medium)
 n_hq <- sum(bin_annotation$mimag_hq)
 n_depth_ok <- sum(bin_annotation$depth_ok)
 n_pass_qc <- sum(bin_annotation$pass_qc)
 cat(sprintf("\nMIMAG medium-quality bins (>=%d%% complete, <%d%% contamination): %d / %d (%.1f%%)\n",
-            min_completeness, max_contamination, n_hq, nrow(bin_annotation), 100 * n_hq / nrow(bin_annotation)))
+            min_completeness_medium, max_contamination_medium, n_medium,
+            nrow(bin_annotation), 100 * n_medium / nrow(bin_annotation)))
+cat(sprintf("MIMAG HIGH-quality bins (>%d%% complete, <%d%% contamination): %d / %d (%.1f%%)  <- primary bar\n",
+            min_completeness_hq, max_contamination_hq, n_hq,
+            nrow(bin_annotation), 100 * n_hq / nrow(bin_annotation)))
 cat(sprintf("Depth-filtered bins (>=%.0fx summed depth across the bin's own 2 samples): %d / %d (%.1f%%)\n",
             min_bin_depth, n_depth_ok, nrow(bin_annotation), 100 * n_depth_ok / nrow(bin_annotation)))
 cat(sprintf("Pass BOTH (informational only — see header for which scripts use which filter): %d / %d (%.1f%%)\n",
@@ -205,29 +235,41 @@ quality_by_batch <- bin_annotation %>%
 write.csv2(quality_by_batch, file.path(out_dir, "quality_by_batch.csv"), row.names = FALSE)
 cat("Saved quality_by_batch.csv\n")
 
+# Both tiers on one panel: the HQ bar is what analyses stand on, and the band
+# between the two sets of guides is what raising the bar discards.
 p_quality <- bin_annotation %>%
-    mutate(batch = factor(batch)) %>%
-    ggplot(aes(x = completeness, y = contamination, colour = mimag_hq)) +
-    geom_hline(yintercept = max_contamination, linetype = "dashed", colour = "grey60") +
-    geom_vline(xintercept = min_completeness, linetype = "dashed", colour = "grey60") +
+    mutate(batch = factor(batch),
+           tier = factor(case_when(mimag_hq     ~ "MIMAG high",
+                                   mimag_medium ~ "Medium only",
+                                   TRUE         ~ "Fails both"),
+                         levels = c("MIMAG high", "Medium only", "Fails both"))) %>%
+    ggplot(aes(x = completeness, y = contamination, colour = tier)) +
+    geom_hline(yintercept = max_contamination_medium, linetype = "dotted", colour = "grey65") +
+    geom_vline(xintercept = min_completeness_medium,  linetype = "dotted", colour = "grey65") +
+    geom_hline(yintercept = max_contamination_hq, linetype = "dashed", colour = "grey35") +
+    geom_vline(xintercept = min_completeness_hq,  linetype = "dashed", colour = "grey35") +
     geom_point(size = 0.7, alpha = 0.4) +
     facet_wrap(~ batch, labeller = labeller(batch = ~ paste("Batch", .))) +
-    scale_colour_manual(values = c(`TRUE` = "#08306B", `FALSE` = "#BDBDBD"), name = "MIMAG medium quality",
-                        labels = c(`TRUE` = "Pass", `FALSE` = "Fail")) +
+    scale_colour_manual(values = c(`MIMAG high`  = "#08306B",
+                                   `Medium only` = "#F0824A",
+                                   `Fails both`  = "#BDBDBD"),
+                        name = "Quality tier", drop = FALSE) +
     labs(x = "Completeness (%)", y = "Contamination (%)",
          title = "Bin quality by assembly batch",
-         subtitle = sprintf("%d / %d bins pass MIMAG medium quality (>=%d%% complete, <%d%% contamination)",
-                             n_hq, nrow(bin_annotation), min_completeness, max_contamination)) +
+         subtitle = sprintf(paste0("Dashed = MIMAG high (>%d%% complete, <%d%% contamination): %d / %d bins. ",
+                                   "Dotted = medium (>=%d%%, <%d%%): %d / %d."),
+                            min_completeness_hq, max_contamination_hq, n_hq, nrow(bin_annotation),
+                            min_completeness_medium, max_contamination_medium, n_medium, nrow(bin_annotation))) +
     theme_Publication()
 
 ggsave(file.path(out_dir, "quality_by_batch.pdf"), p_quality, width = 11, height = 4.5, device = cairo_pdf)
 cat("Saved: quality_by_batch.pdf\n")
 
 # ══════════════════════════════════════════════════════════════════════════════
-# SECTION 3: TAXONOMIC COMPOSITION (MIMAG-quality bins)
+# SECTION 3: TAXONOMIC COMPOSITION (bins at the active quality tier)
 # ══════════════════════════════════════════════════════════════════════════════
 
-bin_hq <- bin_annotation %>% filter(mimag_hq)
+bin_hq <- bin_annotation %>% filter_bin_quality()
 
 phylum_counts <- bin_hq %>%
     mutate(phylum = coalesce(phylum, "Unclassified")) %>%
@@ -235,7 +277,7 @@ phylum_counts <- bin_hq %>%
     arrange(desc(n_bins))
 
 write.csv2(phylum_counts, file.path(out_dir, "phylum_composition.csv"), row.names = FALSE)
-cat(sprintf("\nSaved phylum_composition.csv — %d phyla among %d MIMAG medium-quality bins\n",
+cat(sprintf("\nSaved phylum_composition.csv — %d phyla among %d bins at the active quality tier\n",
             nrow(phylum_counts), nrow(bin_hq)))
 
 top_phyla <- phylum_counts %>% filter(phylum != "Unclassified") %>% slice_max(n_bins, n = 15) %>% pull(phylum)
@@ -249,7 +291,7 @@ p_phylum <- phylum_counts %>%
     coord_flip() +
     labs(x = "", y = "Bins (n)",
          title = "Taxonomic composition of assembled bins",
-         subtitle = sprintf("MIMAG medium-quality bins, top 15 phyla (n = %d)", nrow(bin_hq))) +
+         subtitle = sprintf("bins at the active quality tier, top 15 phyla (n = %d)", nrow(bin_hq))) +
     theme_Publication()
 
 ggsave(file.path(out_dir, "phylum_composition.pdf"), p_phylum, width = 8, height = 6, device = cairo_pdf)

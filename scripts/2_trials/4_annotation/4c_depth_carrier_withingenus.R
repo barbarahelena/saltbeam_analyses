@@ -76,15 +76,19 @@ dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 min_completeness     <- 50   # MIMAG medium quality, same as 4a/4b
 max_contamination    <- 10
 min_informative      <- 5    # genera with both a carrier and a non-carrier bin
-min_hmm_f1           <- 0.6  # assembly layer keeps the HMM F1 rule (binary call)
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 1: LOAD & BUILD THE BIN-LEVEL TABLE
 # ══════════════════════════════════════════════════════════════════════════════
 
-genes_excluded <- read_tsv("data/refdb_v8_method_summary.tsv", show_col_types = FALSE) %>%
-    filter(method == "hmm", f1 < min_hmm_f1) %>%
-    pull(family)
+# Detector quality: scripts/detector_classes.R, which pins the annotate-scale
+# benchmark to the refdb version that built annotate_gene_counts.tsv (v9).
+# No family is dropped — the old F1 gate read
+# the PER-READ benchmark, the wrong scale for annotate, and cut 19 of 43 families
+# asymmetrically across mechanism classes. Callers that make a directional claim
+# should use genes_unusable_for("presence"|"absence") explicitly.
+source("scripts/detector_classes.R")
+genes_excluded <- character(0)
 
 read_gene_assembly <- function(path, study_name) {
     read_tsv(path, show_col_types = FALSE) %>%
