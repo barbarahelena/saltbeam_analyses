@@ -1,7 +1,7 @@
 # Shared bin-quality tier for every script that filters assemblies
 # Barbara Verhaar, bjh.verhaar@gmail.com
 #
-# Sourced rather than redefined per script, for the same reason as
+# Sourced, not redefined per script, for the same reason as
 # scripts/detector_classes.R and scripts/1_helius/3_osmorich/gene_panel.R: a
 # quality bar that drifted between scripts would change results silently, and
 # this one already did — see 1_bin_quality_taxonomy_helius.R on the flag that

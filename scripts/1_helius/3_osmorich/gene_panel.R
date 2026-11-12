@@ -110,7 +110,7 @@ report_panel <- function(genes_available) {
 # it was scoring, which flattered it badly. That comparison is withdrawn.
 #
 # A class may hold families of both signs, so classes are grouped by (class,
-# sign) rather than class alone: without that, kdpA is absorbed into "Potassium
+# sign), not class alone: without that, kdpA is absorbed into "Potassium
 # transport" beside trkA and its signal disappears. Families whose |rho| does
 # not clear the null are dropped as uninformative, which removes Trehalose and
 # Compatible-solute transport from the score entirely.
@@ -128,7 +128,7 @@ report_panel <- function(genes_available) {
 # were fit on a halophile-weighted gradient that barely overlaps the gut's
 # range. Treat the sign of a family as transferable and its magnitude as not.
 # Within-genus signal is near zero for every family (best: betL 0.11), so this
-# score is substantially a between-genus phylogenetic contrast rather than a
+# score is substantially a between-genus phylogenetic contrast, not a
 # mechanistic predictor of any single strain.
 #
 # WHY THE DEFAULT IS POSITIVES-ONLY, NOT SIGNED.
@@ -236,7 +236,7 @@ score_genera_by_class <- function(carrier_csv) {
 }
 
 # The previous unsigned class count, kept so every script can report what
-# signing changed rather than asserting it.
+# signing changed instead of asserting it.
 score_genera_by_class_unsigned <- function(carrier_csv) {
     car <- utils::read.csv2(carrier_csv, stringsAsFactors = FALSE)
     car$classifiable <- as.logical(as.character(car$classifiable))

@@ -89,7 +89,7 @@ cat(sprintf("Assemblies in gene panel table with data at the active quality tier
 # the HQ set is 476 participant co-assemblies of ~27 bins each, so abundant taxa
 # are re-sampled across participants (UBA11524 in 165 bins, Escherichia in 97).
 # Per-SPECIES prevalence counts each distinct taxon once and is the right
-# denominator for any claim about organisms rather than about assemblies.
+# denominator for any claim about organisms, not about assemblies.
 named_species <- function(x) !is.na(x) & x != "" & x != "s__"
 n_species_total <- n_distinct(df_long$species[named_species(df_long$species)])
 

@@ -1,7 +1,7 @@
 # Shared detector-quality classification for the ANNOTATION layer
 # Barbara Verhaar, bjh.verhaar@gmail.com
 #
-# Every annotation-layer script sources this file rather than redefining the
+# Every annotation-layer script sources this file instead of redefining the
 # rule — the same deliberate departure from "every script stands alone" that
 # scripts/1_helius/3_osmorich/gene_panel.R makes, for the same reason: a
 # detector rule that drifted between scripts would change results silently.
@@ -70,7 +70,7 @@
 # The old gate silently removed 19 of 43 families, and it removed them
 # asymmetrically across mechanism classes — seven of nine Opu transporters went
 # while the K+ transporters stayed. Any prevalence profile built that way is
-# shaped by detector quality rather than biology. Keep every family, carry its
+# shaped by detector quality, not by biology. Keep every family, carry its
 # class, and let the reader see which direction each number can be read in.
 #
 # n_negative_scored == 0 IS NOT MEASURED SPECIFICITY.
@@ -209,7 +209,7 @@ genes_unusable_for <- function(direction, path = detector_manifest_path) {
 #
 # Deliberately conservative for multi-gene pathways: assembly failure is
 # correlated across operon-adjacent genes, so callers should use the
-# single-gene value rather than compounding across family members.
+# single-gene value, not one compounded across family members.
 per_genome_sensitivity <- function(gene, completeness,
                                    path = detector_manifest_path) {
     d <- detector_table(path) %>% filter(family %in% gene)
