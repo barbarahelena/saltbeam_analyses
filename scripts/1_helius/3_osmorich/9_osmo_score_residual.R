@@ -17,10 +17,17 @@
 #
 # Section 1: High-confidence counts and genome size
 # Section 2: Residual score and groups
-# Section 3: Validation against known osmotolerant taxa
+# Section 3: Score against genome size (figures)
 #
-# Writes osmo_score_residual.csv, which scripts 7 and 8 read instead of
-# computing a score of their own.
+# Writes osmo_score_residual.csv. Nothing reads it programmatically — scripts
+# 12 and 13 only reference this script in prose — so it stands as the record of
+# how large the genome-size confound is, not as an input.
+#
+# The validation that used to be Section 3 is retired to
+# scripts/archive/retired_analyses/9_osmo_score_validation_retired.R: it scored
+# the genus ranking against a hand-asserted list of osmotolerant genera, which
+# refdb v9's measured NaCl phenotypes replace. See that file for why its AUCs
+# are withdrawn.
 
 library(tidyverse)
 library(ggthemes)
@@ -68,14 +75,6 @@ min_bins        <- 2
 quintile        <- 0.2
 
 norm_genus <- function(x) str_to_lower(str_remove(str_remove(x, "_[A-Z]+$"), "^Candidatus "))
-
-# Genera whose salt/osmotic tolerance is established independently of this data.
-# Used only to check that the score tracks known biology — never to fit it.
-known_tolerant <- c("Escherichia", "Klebsiella", "Enterobacter", "Citrobacter",
-                    "Salmonella", "Shigella", "Hafnia", "Staphylococcus",
-                    "Enterococcus", "Lactobacillus", "Ligilactobacillus",
-                    "Limosilactobacillus", "Lactiplantibacillus", "Lacticaseibacillus",
-                    "Bacillus", "Listeria", "Vibrio")
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 1: HIGH-CONFIDENCE COUNTS AND GENOME SIZE
@@ -168,43 +167,16 @@ out <- dat %>%
                              resid_score <= cut_lo ~ "osmosensitive",
                              TRUE ~ "intermediate"))
 write.csv2(out, file.path(out_dir, "osmo_score_residual.csv"), row.names = FALSE)
-cat(sprintf("\nWrote %d normalised genera for scripts 7/8\n", nrow(out)))
+cat(sprintf("\nWrote %d normalised genera (record of the confound; no script reads this)\n", nrow(out)))
 
 # ══════════════════════════════════════════════════════════════════════════════
-# SECTION 3: VALIDATION AGAINST KNOWN OSMOTOLERANT TAXA
+# SECTION 3: SCORE AGAINST GENOME SIZE
 # ══════════════════════════════════════════════════════════════════════════════
-
-dat <- dat %>% mutate(known = str_remove(genus, "_[A-Z]+$") %in% known_tolerant)
-cat(sprintf("\nKnown osmotolerant genera present in the catalogue: %d (%s)\n",
-            sum(dat$known), paste(sort(dat$genus[dat$known]), collapse = ", ")))
-
-if (sum(dat$known) >= 3) {
-    val <- tibble(
-        score = c("raw count (loose)", "high-confidence count", "genome-size residual"),
-        auc = c(
-            with(dat, mean(outer(count_loose[known], count_loose[!known], ">") +
-                               0.5 * outer(count_loose[known], count_loose[!known], "=="))),
-            with(dat, mean(outer(count_hi[known], count_hi[!known], ">") +
-                               0.5 * outer(count_hi[known], count_hi[!known], "=="))),
-            with(dat, mean(outer(resid_score[known], resid_score[!known], ">") +
-                               0.5 * outer(resid_score[known], resid_score[!known], "==")))),
-        p_wilcox = c(
-            wilcox.test(count_loose ~ known, data = dat)$p.value,
-            wilcox.test(count_hi ~ known, data = dat)$p.value,
-            wilcox.test(resid_score ~ known, data = dat)$p.value))
-    write.csv2(val, file.path(out_dir, "score_validation.csv"), row.names = FALSE)
-    cat("\nDoes the score rank known osmotolerant genera above the rest?\n")
-    cat("  (AUC = P(known ranks higher); 0.5 = no better than chance)\n")
-    print(as.data.frame(val))
-    cat("\nWhere the known-tolerant genera land:\n")
-    print(as.data.frame(dat %>% filter(known) %>% arrange(desc(resid_score)) %>%
-                            select(genus, genome_Mb, count_hi, resid_score, group)))
-}
 
 p_fit <- ggplot(dat, aes(x = genome_Mb, y = count_hi)) +
     geom_line(aes(y = expected), colour = "grey35", linewidth = 0.6) +
     geom_jitter(aes(colour = group, size = n_bins), width = 0, height = 0.12, alpha = 0.75) +
-    ggrepel::geom_text_repel(data = dat %>% filter(known | abs(resid_score) > 3),
+    ggrepel::geom_text_repel(data = dat %>% filter(abs(resid_score) > 3),
                              aes(label = genus), size = 2.4, max.overlaps = 18,
                              segment.colour = "grey70", show.legend = FALSE) +
     scale_colour_manual(values = c(osmoresistant = "#E64B35", osmosensitive = "#4DBBD5",
