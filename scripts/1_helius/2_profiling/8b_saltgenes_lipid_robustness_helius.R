@@ -1,11 +1,12 @@
 # Robustness of the gene-change vs lipid-change signal — HELIUS
 # Barbara Verhaar, bjh.verhaar@gmail.com
 #
-# 8_saltgenes_change_outcome_change_helius.R found 11 of its 21 nominal hits on
-# TC or LDL, across six genes, nearly all negative. Coherence across correlated
-# features and correlated outcomes is not independent evidence, so this script
-# asks whether that pattern is one association counted many times, a generic
-# compositional axis, or something specific.
+# 8_saltgenes_change_outcome_change_helius.R finds most of its nominal hits on
+# TC or LDL, all in the same direction. Coherence across correlated features and
+# correlated outcomes is not independent evidence, so this script asks whether
+# that pattern is one association counted many times, a generic compositional
+# axis, or something specific. The gene set and the index gene are read from
+# script 8's result file, so both follow the panel the refdb gives.
 #
 # Section 1: Outcome correlation structure — how many lipid axes are there
 # Section 2: Gene correlation structure, PCA, effective number of tests
@@ -22,6 +23,11 @@
 library(tidyverse)
 library(ggthemes)
 library(ggsci)
+
+# Read-scale detector classification and the sample-ID crosswalk.
+# See scripts/profile_detectors.R for the gate and why it is on
+# attribution, not on per-read precision.
+source("scripts/profile_detectors.R")
 
 # ── Theme ──────────────────────────────────────────────────────────────────────
 theme_Publication <- function(base_size = 14, base_family = "sans") {
@@ -55,7 +61,6 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
 out_dir <- "results/1_helius/saltgenes_helius_lipid_robustness"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
-min_precision      <- 0.7
 min_genes_detected <- 10
 detect_thr         <- 0.10
 covars             <- c("Age", "Sex", "EthnicityTot")
@@ -65,16 +70,11 @@ clin <- readRDS("data/HELIUS/clinicaldata_long.RDS") %>%
     mutate(MAP = (SBP + 2 * DBP) / 3,
            timepoint = factor(timepoint, levels = c("baseline", "follow-up")))
 
-genes_wide <- read_tsv("data/HELIUS/profile_gene_counts.tsv", show_col_types = FALSE) %>%
-    pivot_longer(-gene, names_to = "sampleID", values_to = "value") %>%
-    pivot_wider(names_from = gene, values_from = value)
+genes_wide <- read_profile_counts("HELIUS", long = FALSE)
 
 genes_in_matrix <- setdiff(names(genes_wide), "sampleID")
-genes_low_prec  <- read_tsv("data/refdb_v8_method_summary.tsv", show_col_types = FALSE) %>%
-    filter(method == "diamond", family %in% genes_in_matrix, precision < min_precision) %>%
-    pull(family)
-genes_wide    <- genes_wide %>% select(-all_of(genes_low_prec))
-gene_cols_all <- setdiff(names(genes_wide), "sampleID")
+gene_cols_all   <- profile_gene_gate(genes_in_matrix)
+genes_wide      <- genes_wide %>% select(all_of(c("sampleID", gene_cols_all)))
 
 df <- clin %>% inner_join(genes_wide, by = "sampleID")
 gm <- as.matrix(df[gene_cols_all]); gm[is.na(gm)] <- 0
@@ -142,7 +142,7 @@ cat(sprintf("TC/LDL change correlation: r = %.3f\n", cor(lip_chg$TC, lip_chg$LDL
 dmat <- wide %>% select(all_of(paste0("d_", gene_keep))) %>% drop_na() %>% as.matrix()
 colnames(dmat) <- gene_keep
 
-# the six genes nominally associated with TC or LDL in script 8
+# the genes nominally associated with TC or LDL in script 8
 res8 <- read.csv2("results/1_helius/saltgenes_helius_genechange/lm_all_results.csv",
                   stringsAsFactors = FALSE) %>%
     mutate(pval = as.numeric(as.character(pval)))
@@ -150,6 +150,15 @@ lipid_genes <- res8 %>% filter(outcome %in% c("TC", "LDL"), pval < 0.05) %>%
     pull(gene) %>% unique() %>% intersect(gene_keep)
 cat(sprintf("\nGenes nominally associated with TC or LDL in script 8: %s\n",
             paste(lipid_genes, collapse = ", ")))
+
+# Section 6's head-to-head needs one index gene. Take script 8's strongest
+# TC/LDL hit instead of naming a gene here: the panel changes with the refdb
+# (opuBB carried this signal under v8 and the v9 read-scale gate drops it as
+# paralog-mixed), and a hardcoded name would quietly test the wrong gene.
+index_gene <- res8 %>% filter(outcome %in% c("TC", "LDL"), gene %in% lipid_genes) %>%
+    slice_min(pval, n = 1, with_ties = FALSE) %>% pull(gene)
+cat(sprintf("Index gene for the head-to-head against the taxonomic axis: %s\n",
+            index_gene))
 
 cat("\n=== Correlation among those genes' change scores ===\n")
 print(round(cor(dmat[, lipid_genes, drop = FALSE]), 3))
@@ -341,11 +350,13 @@ ent_w <- df %>% select(ID, sampleID, timepoint) %>%
 w2 <- wide %>% inner_join(ent_w, by = "ID") %>%
     mutate(d_ent = `ent_follow-up` - ent_baseline)
 
-cat(sprintf("\ncorrelation of d_opuBB with d_Enterobacteriaceae: r = %.3f\n",
-            cor(w2$d_opuBB, w2$d_ent, use = "complete.obs")))
+cat(sprintf("\ncorrelation of d_%s with d_Enterobacteriaceae: r = %.3f\n", index_gene,
+            cor(w2[[paste0("d_", index_gene)]], w2$d_ent, use = "complete.obs")))
 
 head_to_head <- map_dfr(c("TC", "LDL"), function(oc) {
-    d <- w2 %>% transmute(x = d_opuBB, x_base = b_log_opuBB, d_ent, ent_base = ent_baseline,
+    d <- w2 %>% transmute(x = .data[[paste0("d_", index_gene)]],
+                          x_base = .data[[paste0("b_log_", index_gene)]],
+                          d_ent, ent_base = ent_baseline,
                           y = .data[[paste0("f_", oc)]], y_base = .data[[paste0("b_", oc)]],
                           Age = b_Age, Sex = b_Sex, EthnicityTot = b_EthnicityTot) %>% drop_na()
     grab <- function(rhs, term) {
@@ -356,13 +367,13 @@ head_to_head <- map_dfr(c("TC", "LDL"), function(oc) {
     }
     cov0 <- "y_base + Age + Sex + EthnicityTot"
     bind_rows(
-        grab(paste("x + x_base", cov0, sep = " + "), "x") %>% mutate(term = "opuBB", model = "alone"),
+        grab(paste("x + x_base", cov0, sep = " + "), "x") %>% mutate(term = index_gene, model = "alone"),
         grab(paste("d_ent + ent_base", cov0, sep = " + "), "d_ent") %>% mutate(term = "Enterobacteriaceae", model = "alone"),
-        grab(paste("x + x_base + d_ent + ent_base", cov0, sep = " + "), "x") %>% mutate(term = "opuBB", model = "both"),
+        grab(paste("x + x_base + d_ent + ent_base", cov0, sep = " + "), "x") %>% mutate(term = index_gene, model = "both"),
         grab(paste("x + x_base + d_ent + ent_base", cov0, sep = " + "), "d_ent") %>% mutate(term = "Enterobacteriaceae", model = "both")
     ) %>% mutate(outcome = oc, n = nrow(d))
 })
-write.csv2(head_to_head, file.path(out_dir, "opuBB_vs_enterobacteriaceae.csv"), row.names = FALSE)
-cat("\n=== opuBB vs the Enterobacteriaceae axis, alone and together ===\n")
+write.csv2(head_to_head, file.path(out_dir, "index_gene_vs_enterobacteriaceae.csv"), row.names = FALSE)
+cat(sprintf("\n=== %s vs the Enterobacteriaceae axis, alone and together ===\n", index_gene))
 print(as.data.frame(head_to_head %>% select(outcome, term, model, n, estimate, se, pval) %>%
     arrange(outcome, term, model)), row.names = FALSE, digits = 3)

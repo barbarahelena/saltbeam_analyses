@@ -21,11 +21,12 @@
 #                ethnicity-stratified view is 5_/6_..._ethnicity.R)
 # FDR is applied once per outcome, across all genes tested.
 #
-# Gene panel: DIAMOND precision >= 0.7 (data/refdb_v8_method_summary.tsv). The
-# per-sample layer is DIAMOND-based, and for an abundance exposure the two
-# error types are not symmetric — a false positive mixes another gene's reads
-# into the measurement, while a false negative only attenuates it. Hence
-# precision here, where the assembly layer uses HMM F1 for a binary call.
+# Gene panel: the read-scale detector gate in scripts/profile_detectors.R. For
+# an abundance exposure the two error types are not symmetric — a false
+# positive mixes another gene's reads into the measurement, while a false
+# negative only attenuates it. The gate drops a family when the reads it
+# attracts belong to a different family in its paralog group, which is the
+# error no stage of the profile pipeline can undo.
 #
 # The pseudocount and detection filter are computed on BOTH visits pooled, not
 # baseline alone as in script 3: a difference between two log abundances is
@@ -34,6 +35,11 @@
 library(tidyverse)
 library(ggthemes)
 library(ggsci)
+
+# Read-scale detector classification and the sample-ID crosswalk.
+# See scripts/profile_detectors.R for the gate and why it is on
+# attribution, not on per-read precision.
+source("scripts/profile_detectors.R")
 
 # ── Theme ──────────────────────────────────────────────────────────────────────
 theme_Publication <- function(base_size = 14, base_family = "sans") {
@@ -75,30 +81,11 @@ clin <- readRDS("data/HELIUS/clinicaldata_long.RDS") %>%
     mutate(MAP = (SBP + 2 * DBP) / 3,
            timepoint = factor(timepoint, levels = c("baseline", "follow-up")))
 
-min_precision <- 0.7
-bench_diamond <- read_tsv("data/refdb_v8_method_summary.tsv", show_col_types = FALSE) %>%
-    filter(method == "diamond")
-
-genes_wide <- read_tsv("data/HELIUS/profile_gene_counts.tsv", show_col_types = FALSE) %>%
-    pivot_longer(-gene, names_to = "sampleID", values_to = "value") %>%
-    pivot_wider(names_from = gene, values_from = value)
+genes_wide <- read_profile_counts("HELIUS", long = FALSE)
 
 genes_in_matrix <- setdiff(names(genes_wide), "sampleID")
-genes_low_prec  <- bench_diamond %>%
-    filter(family %in% genes_in_matrix, precision < min_precision) %>%
-    pull(family)
-# Genes with no benchmark row are kept: there is no measurement to fail on.
-genes_unassessed <- setdiff(genes_in_matrix, bench_diamond$family)
-
-genes_wide    <- genes_wide %>% select(-all_of(genes_low_prec))
-gene_cols_all <- setdiff(names(genes_wide), "sampleID")
-
-cat(sprintf("Dropped %d gene(s) with DIAMOND precision < %.1f: %s\n",
-            length(genes_low_prec), min_precision, paste(sort(genes_low_prec), collapse = ", ")))
-if (length(genes_unassessed))
-    cat(sprintf("Kept %d gene(s) with no benchmark row (unassessed): %s\n",
-                length(genes_unassessed), paste(genes_unassessed, collapse = ", ")))
-cat(sprintf("Gene panel after precision filter: %d\n", length(gene_cols_all)))
+gene_cols_all   <- profile_gene_gate(genes_in_matrix)
+genes_wide      <- genes_wide %>% select(all_of(c("sampleID", gene_cols_all)))
 
 df <- clin %>% inner_join(genes_wide, by = "sampleID")
 

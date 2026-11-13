@@ -35,10 +35,14 @@ library(tidyverse)
 library(ggthemes)
 library(ggsci)
 
+# Read-scale detector classification and the sample-ID crosswalk.
+# See scripts/profile_detectors.R for the gate and why it is on
+# attribution, not on per-read precision.
+source("scripts/profile_detectors.R")
+
 out_dir <- "results/1_helius/saltgenes_class_robustness"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
-min_precision      <- 0.7
 min_genes_detected <- 10
 detect_thr         <- 0.10
 exclude_genes      <- c("opuAC", "opuCC", "betA", "otsA_otsB_fused", "galE")
@@ -91,9 +95,6 @@ outcomes <- c("SBP", "DBP", "MAP", "BMI", "WHR", "HbA1c", "TC", "HDL", "LDL", "T
 binary_set  <- c("HT_BPMed", "MetSyn", "DM")
 bp_outcomes <- c("SBP", "DBP", "MAP")
 
-bench <- read_tsv("data/refdb_v8_method_summary.tsv", show_col_types = FALSE) %>%
-    filter(method == "diamond")
-
 # ── Enterobacteriaceae relative abundance per sample ──────────────────────────
 abund  <- readRDS("data/HELIUS/shotgun_abundance.RDS")
 taxtab <- readRDS("data/HELIUS/shotgun_taxtable.RDS")
@@ -109,14 +110,11 @@ cat(sprintf("Enterobacteriaceae: %d species, detected in %.1f%% of samples\n",
 process_timepoint <- function(tp_filter, tp_label) {
     clin <- readRDS("data/HELIUS/clinicaldata_long.RDS") %>% filter(timepoint == tp_filter)
 
-    genes_wide <- read_tsv("data/HELIUS/profile_gene_counts.tsv", show_col_types = FALSE) %>%
-        pivot_longer(-gene, names_to = "sampleID", values_to = "value") %>%
-        pivot_wider(names_from = gene, values_from = value)
+    genes_wide <- read_profile_counts("HELIUS", long = FALSE)
 
     gim <- setdiff(names(genes_wide), "sampleID")
-    low_prec <- bench %>% filter(family %in% gim, precision < min_precision) %>% pull(family)
-    genes_wide <- genes_wide %>% select(-all_of(low_prec))
-    gene_cols_all <- setdiff(names(genes_wide), "sampleID")
+    gene_cols_all <- profile_gene_gate(gim)
+    genes_wide <- genes_wide %>% select(all_of(c("sampleID", gene_cols_all)))
 
     df <- clin %>% inner_join(genes_wide, by = "sampleID") %>%
         inner_join(ent_tab, by = "sampleID") %>%

@@ -30,6 +30,11 @@ library(ggthemes)
 library(ggsci)
 library(ggpubr)
 
+# Read-scale detector classification and the sample-ID crosswalk.
+# See scripts/profile_detectors.R for the gate and why it is on
+# attribution, not on per-read precision.
+source("scripts/profile_detectors.R")
+
 # ── Theme ──────────────────────────────────────────────────────────────────────
 theme_Publication <- function(base_size = 14, base_family = "sans") {
     library(grid)
@@ -74,20 +79,11 @@ dir.create("results/1_helius/bp_saltgenes_helius_baseline", recursive = TRUE, sh
 clin <- readRDS("data/HELIUS/clinicaldata_long.RDS") %>%
     filter(timepoint == "baseline")
 
-genes_wide <- read_tsv("data/HELIUS/profile_gene_counts.tsv", show_col_types = FALSE) %>%
-    pivot_longer(-gene, names_to = "sampleID", values_to = "value") %>%
-    pivot_wider(names_from = gene, values_from = value)
+genes_wide <- read_profile_counts("HELIUS", long = FALSE)
 
-min_precision <- 0.7
 genes_in_matrix <- setdiff(names(genes_wide), "sampleID")
-genes_low_prec  <- read_tsv("data/refdb_v8_method_summary.tsv", show_col_types = FALSE) %>%
-    filter(method == "diamond", family %in% genes_in_matrix, precision < min_precision) %>%
-    pull(family)
-genes_wide    <- genes_wide %>% select(-all_of(genes_low_prec))
-gene_cols_all <- setdiff(names(genes_wide), "sampleID")
-cat(sprintf("Dropped %d gene(s) with DIAMOND precision < %.1f: %s\n", length(genes_low_prec),
-            min_precision, paste(sort(genes_low_prec), collapse = ", ")))
-cat(sprintf("Gene panel after precision filter: %d\n", length(gene_cols_all)))
+gene_cols_all   <- profile_gene_gate(genes_in_matrix)
+genes_wide      <- genes_wide %>% select(all_of(c("sampleID", gene_cols_all)))
 
 df <- clin %>%
     inner_join(genes_wide, by = "sampleID") %>%

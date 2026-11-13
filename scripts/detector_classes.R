@@ -7,13 +7,14 @@
 # detector rule that drifted between scripts would change results silently.
 #
 # WHY THIS REPLACES THE OLD F1 GATE
-# The old rule dropped families with F1 < 0.6 in data/refdb_v8_method_summary.tsv.
+# The old rule dropped families with F1 < 0.6 in the per-read method summary.
 # That file benchmarks osmotool PROFILE: HMMs run on ORFs called from simulated
 # 150 bp reads. A read fragment cannot reach a full-length GA bit score, so its
 # recall is low for reasons that say nothing about annotate (murB: 0.585 per
 # read, 1.000 on full-length proteins at GA). The annotation layer scores whole
 # Prodigal proteins, and its scale-matched benchmark is the refdb cutoff
-# manifest read below.
+# manifest read below. The read scale has its own rule now, in
+# scripts/profile_detectors.R, on v9's own read benchmark.
 #
 # REFDB VERSION. annotate_gene_counts.tsv is built with refdb v9, so the
 # manifest here is v9 (copied from the release at
@@ -23,9 +24,11 @@
 # 32.9% -> 4.3% on the same 12965 bins. The manifest must track the refdb that
 # produced the counts.
 #
-# There is no v9 per-read summary, and the profile inputs are archived under
-# data/HELIUS/archive/, so the profiling scripts stay on the v8 per-read
-# benchmark and are not comparable to this layer until profile is re-run.
+# The profiling layer is on v9 too, as of the 2026-11-13 profile run. The two
+# layers answer different questions on different units — presence per bin here,
+# RPM per sample there — so a family's class is not the same in both: ectA and
+# ectC are clean in both, trkA is clean here and cascade-dependent at read
+# scale. Never carry a class across. See scripts/profile_detectors.R.
 #
 # mrpA_mrpB_fused has no row in the v9 manifest, so it is uncalibrated: its
 # detector_class comes back NA with a warning, and a zero for it carries no
