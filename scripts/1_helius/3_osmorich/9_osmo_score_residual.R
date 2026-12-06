@@ -10,7 +10,7 @@
 #
 # This script scores genera on what they carry RELATIVE TO their genome size:
 #   count   families carried in >=90% of the genus's bins (fixed in the genus,
-#           rather than the >=50% "carrier" rule used elsewhere)
+#           instead of the >=50% "carrier" rule used elsewhere)
 #   model   quasi-Poisson of that count on log10 genome size
 #   score   Pearson residual — positive means enriched for its genome size
 #   groups  top and bottom quintile of the residual, middle 60% excluded
@@ -66,8 +66,8 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-assembly_dir <- "results/1_helius/saltgenes_assembly_helius"
-out_dir      <- "results/1_helius/osmo_score_residual"
+assembly_dir <- "results/1_helius/1_annotation/saltgenes_assembly_helius"
+out_dir      <- "results/1_helius/3_osmorich/osmo_score_residual"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 min_carriage_hi <- 0.9    # family must be in >=90% of the genus's bins

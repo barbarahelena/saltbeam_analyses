@@ -1,5 +1,5 @@
 # Change in osmoadaptation gene abundance vs change in BP / cardiometabolic
-# outcomes over ~9 years — HELIUS
+# outcomes over a median 6.3 years — HELIUS
 # Barbara Verhaar, bjh.verhaar@gmail.com
 #
 # Question: do participants whose osmoadaptation gene abundance RISES between
@@ -7,7 +7,7 @@
 # Where 3_saltgenes_outcome_change_helius.R asks whether the baseline level
 # predicts later change, this asks whether the two changes move together —
 # which makes the genes that turned out to be unstable in
-# 2_saltgenes_reproducibility_helius.R informative rather than a caveat.
+# 2_saltgenes_reproducibility_helius.R informative, not a caveat.
 #
 # Design: one row per participant with both visits sequenced —
 #   exposure   = gene_delta = log10(follow-up abundance) - log10(baseline),
@@ -17,9 +17,15 @@
 #                binary:     glm(fup_y ~ gene_delta + gene_base + covars),
 #                            restricted to participants without the condition
 #                            at baseline (incident cases)
-#   covars     = Age + Sex + EthnicityTot (primary adjustment; the
+#   covars     = Age + Sex (primary adjustment; the
 #                ethnicity-stratified view is 5_/6_..._ethnicity.R)
-# FDR is applied once per outcome, across all genes tested.
+#   treatment  = continuous BP excludes anyone on antihypertensives at either
+#                visit; continuous lipids exclude anyone on lipid-lowering
+#                drugs (LLD) at either visit
+# FDR is applied once per outcome PANEL — BP, glucose, lipids, adiposity —
+# across every gene and every outcome in that panel. See
+# scripts/outcome_panels.R for the grouping and why the single outcome was
+# the wrong family.
 #
 # Gene panel: the read-scale detector gate in scripts/profile_detectors.R. For
 # an abundance exposure the two error types are not symmetric — a false
@@ -40,6 +46,9 @@ library(ggsci)
 # See scripts/profile_detectors.R for the gate and why it is on
 # attribution, not on per-read precision.
 source("scripts/profile_detectors.R")
+
+# Outcome panels and the per-panel FDR.
+source("scripts/outcome_panels.R")
 
 # ── Theme ──────────────────────────────────────────────────────────────────────
 theme_Publication <- function(base_size = 14, base_family = "sans") {
@@ -70,14 +79,14 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-out_dir <- "results/1_helius/saltgenes_helius_genechange"
+out_dir <- cohort_out("results/1_helius/2_profiling/saltgenes_helius_genechange")
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 1 — LOAD, PAIR & FILTER (same paired cohort as 2_/3_)
 # ══════════════════════════════════════════════════════════════════════════════
 
-clin <- readRDS("data/HELIUS/clinicaldata_long.RDS") %>%
+clin <- helius_clinical() %>%
     mutate(MAP = (SBP + 2 * DBP) / 3,
            timepoint = factor(timepoint, levels = c("baseline", "follow-up")))
 
@@ -160,8 +169,15 @@ binary_outcomes <- list(
     DM       = "Diabetes"
 )
 
+# In the nodm cohort the reported outcomes are the BP panel only: DM has no
+# cases there, and HbA1c among people selected for not being diabetic is a
+# restricted-range variable whose coefficient does not mean what the
+# full-cohort one means. See scripts/helius_cohort.R.
+continuous_outcomes <- cohort_keep_outcomes(continuous_outcomes)
+binary_outcomes     <- cohort_keep_outcomes(binary_outcomes)
+
 outcome_cols <- c(names(continuous_outcomes), names(binary_outcomes))
-covars <- c("Age", "Sex", "EthnicityTot")
+covars <- c("Age", "Sex", "FUtime")
 
 # gene abundance at each visit -> baseline level + change, one row per participant
 gene_base <- df %>%
@@ -183,13 +199,13 @@ gene_change <- gene_change %>% select(ID, starts_with("gbase_"), starts_with("gd
 
 base_wide <- df %>%
     filter(timepoint == "baseline") %>%
-    select(ID, all_of(covars), AntiHT, all_of(outcome_cols)) %>%
-    rename_with(~ paste0("base_", .), c(AntiHT, all_of(outcome_cols)))
+    select(ID, all_of(covars), AntiHT, LLD, all_of(outcome_cols)) %>%
+    rename_with(~ paste0("base_", .), c(AntiHT, LLD, all_of(outcome_cols)))
 
 fup_wide <- df %>%
     filter(timepoint == "follow-up") %>%
-    select(ID, AntiHT, all_of(outcome_cols)) %>%
-    rename_with(~ paste0("fup_", .), c(AntiHT, all_of(outcome_cols)))
+    select(ID, AntiHT, LLD, all_of(outcome_cols)) %>%
+    rename_with(~ paste0("fup_", .), c(AntiHT, LLD, all_of(outcome_cols)))
 
 wide <- base_wide %>%
     inner_join(fup_wide, by = "ID") %>%
@@ -201,6 +217,12 @@ cat(sprintf("Analysis sample (paired, gene panel derived): %d participants\n", n
 # EITHER visit are excluded from the continuous BP outcomes — same rule as
 # script 3. Not applied to HT_BPMed, whose "Yes" case should include the treated.
 bp_outcomes <- c("SBP", "DBP", "MAP")
+
+# The same rule for lipids. Starting a lipid-lowering drug between visits
+# lowers LDL by about 1.5 mmol/L, which swamps the natural change.
+lipid_outcomes <- c("TC", "HDL", "LDL", "Trig")
+cat(sprintf("Lipid outcomes: %d of %d participants off lipid-lowering drugs at both visits\n",
+            sum(wide$base_LLD == "No" & wide$fup_LLD == "No", na.rm = TRUE), nrow(wide)))
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 3 — MODELS
@@ -221,12 +243,13 @@ fit_gene_change_model <- function(wide, gene, outcome, binary) {
             drop_na()
         if (nrow(d) < 20 || n_distinct(d$y) < 2) return(NULL)
         p_col <- "Pr(>|z|)"
-        fit <- tryCatch(glm(y ~ x + x_base + Age + Sex + EthnicityTot,
+        fit <- tryCatch(glm(y ~ x + x_base + Age + Sex + FUtime,
                             data = d, family = binomial),
                         error = function(e) NULL)
     } else {
         d <- wide
         if (outcome %in% bp_outcomes) d <- d %>% filter(base_AntiHT == "No", fup_AntiHT == "No")
+        if (outcome %in% lipid_outcomes) d <- d %>% filter(base_LLD == "No", fup_LLD == "No")
         d <- d %>%
             transmute(x = .data[[delta_col]], x_base = .data[[gbase_col]],
                       y = .data[[fup_col]], y_base = .data[[base_col]],
@@ -234,7 +257,7 @@ fit_gene_change_model <- function(wide, gene, outcome, binary) {
             drop_na()
         if (nrow(d) < 20) return(NULL)
         p_col <- "Pr(>|t|)"
-        fit <- tryCatch(lm(y ~ x + x_base + y_base + Age + Sex + EthnicityTot, data = d),
+        fit <- tryCatch(lm(y ~ x + x_base + y_base + Age + Sex + FUtime, data = d),
                         error = function(e) NULL)
     }
     if (is.null(fit)) return(NULL)
@@ -275,18 +298,15 @@ run_outcome <- function(outcome, label, binary) {
         return(invisible(NULL))
     }
 
-    res <- res %>%
-        mutate(qval = p.adjust(pval, method = "fdr"),
-               sig  = case_when(pval < 0.001 ~ "***", pval < 0.01 ~ "**",
-                                pval < 0.05 ~ "*", TRUE ~ "")) %>%
-        arrange(pval)
+    # The FDR family is the outcome panel, so correction waits until every
+    # outcome has been fitted — see scripts/outcome_panels.R. The per-outcome
+    # CSVs are written from the corrected table, below.
+    res <- res %>% arrange(pval)
 
-    cat(sprintf("[%s] Modelled genes: %d / %d | n range: %d-%d\n",
-                outcome, nrow(res), length(gene_keep), min(res$n), max(res$n)))
-    cat(sprintf("[%s] Significant (p < 0.05): %d | (q < 0.05): %d\n",
-                outcome, sum(res$pval < 0.05, na.rm = TRUE), sum(res$qval < 0.05, na.rm = TRUE)))
+    cat(sprintf("[%s] Modelled genes: %d / %d | n range: %d-%d | nominal p < 0.05: %d\n",
+                outcome, nrow(res), length(gene_keep), min(res$n), max(res$n),
+                sum(res$pval < 0.05, na.rm = TRUE)))
 
-    write.csv2(res, file.path(out_dir, sprintf("lm_%s.csv", outcome)), row.names = FALSE)
     res
 }
 
@@ -294,7 +314,22 @@ all_results <- list()
 for (o in names(continuous_outcomes)) all_results[[o]] <- run_outcome(o, continuous_outcomes[[o]], binary = FALSE)
 for (o in names(binary_outcomes))     all_results[[o]] <- run_outcome(o, binary_outcomes[[o]],     binary = TRUE)
 
-res_combined <- bind_rows(all_results)
+res_combined <- bind_rows(all_results) %>%
+    add_outcome_panel() %>%
+    panel_fdr() %>%
+    arrange(panel, pval)
+
+cat("\n=== FDR within each outcome panel ===\n")
+report_panel_fdr(res_combined)
+
+# Per-outcome CSVs carry the same panel-corrected q, so there is one q per test
+# in the whole results tree.
+for (o in unique(as.character(res_combined$outcome))) {
+    write.csv2(res_combined %>% filter(as.character(outcome) == o),
+               file.path(out_dir, sprintf("lm_%s.csv", o)), row.names = FALSE)
+}
+all_results <- split(res_combined, as.character(res_combined$outcome))
+
 write.csv2(res_combined, file.path(out_dir, "lm_all_results.csv"), row.names = FALSE)
 cat(sprintf("\nSaved lm_all_results.csv — %d gene x outcome models\n", nrow(res_combined)))
 

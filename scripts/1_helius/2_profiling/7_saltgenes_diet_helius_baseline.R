@@ -17,8 +17,10 @@
 #                = % of energy (4 kcal/g protein/carbohydrate, 9 kcal/g fat)
 #   fibre_d      = fibre, g/1000 kcal
 #   sodium_d     = sodium, mg/1000 kcal
-#   PC1, PC2, …  = nutrient patterns: PCA on the scaled energy-adjusted
-#                  macronutrients + fibre (sodium left out so the PCA isn't
+#   PC1, PC2, …  = nutrient patterns, modelled and reported but kept out of
+#                  the gene heatmaps (see heatmap_exposures): PCA on the
+#                  scaled energy-adjusted
+#                  macronutrients + fibre (sodium left out so the PCA is not
 #                  limited to the sodium subset; it is tested on its own).
 #                  PCs with eigenvalue > 1 are kept (at least 2).
 # Implausible energy reporters are excluded (Willett: women 500–3500, men
@@ -103,7 +105,7 @@ fmt_p <- function(p) {
     format(round(p, 3), nsmall = 3)
 }
 
-out_dir <- "results/1_helius/saltgenes_diet_helius_baseline"
+out_dir <- "results/1_helius/2_profiling/saltgenes_diet_helius_baseline"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 set.seed(1234)
 
@@ -450,12 +452,25 @@ exclude_genes <- c("opuAC", "opuCC", "betA", "otsA_otsB_fused")
 signed_logp_cap <- 8
 model_labels <- c(unadjusted = "Unadjusted", adjusted = "Fully adjusted")
 
+# The nutrient-pattern PCs are left out of the gene heatmaps. A PC column is a
+# weighted blend of the macronutrient columns beside it, so a cell under PC1
+# restates the fat/carbohydrate cells in the same row and reads as an extra
+# independent exposure when it is not one. The patterns are still computed and
+# modelled: see pca_nutrient_loadings.pdf for what each PC is, and
+# lm_diet_all_results.csv for their coefficients.
+#
+# This changes no q-value. FDR here runs across genes within one model x
+# exposure, so dropping whole exposure columns leaves every remaining
+# exposure's correction exactly as it was.
+heatmap_exposures <- exposures[!names(exposures) %in% pc_names]
+
 add_signed_logp <- function(r) {
     r %>%
-        filter(outcome_type == "gene", !gene %in% exclude_genes) %>%
+        filter(outcome_type == "gene", !gene %in% exclude_genes,
+               !exposure %in% pc_names) %>%
         mutate(signed_logp = pmax(pmin(sign(estimate) * -log10(pmax(pval, 1e-300)),
                                        signed_logp_cap), -signed_logp_cap),
-               exposure = factor(exposure, levels = names(exposures)))
+               exposure = factor(exposure, levels = names(heatmap_exposures)))
 }
 
 # ── Heatmap: gene x diet exposure, unadjusted vs fully adjusted ────────────────
@@ -480,10 +495,11 @@ build_heatmap <- function(hm_sub, filename, title, width) {
     lim <- max(abs(hm_sub$signed_logp), na.rm = TRUE)
     p <- ggplot(hm_sub, aes(x = exposure, y = gene, fill = signed_logp)) +
         geom_tile(colour = "white") +
-        geom_text(aes(label = sig), size = 2.8, vjust = 0.75, na.rm = TRUE) +
+        geom_text(aes(label = sig), size = 4.6, vjust = 0.78,
+                  fontface = "bold", na.rm = TRUE) +
         scale_fill_gradientn(colours = c("#2166AC", "#F7F7F7", "#B2182B"), limits = c(-lim, lim),
                              na.value = "grey95", name = "sign(β) × -log10(p)") +
-        scale_x_discrete(labels = exposures) +
+        scale_x_discrete(labels = heatmap_exposures) +
         facet_grid(~ panel) +
         labs(x = "", y = "", title = title,
              subtitle = "* p<0.05   ** p<0.01   *** p<0.001") +
@@ -495,10 +511,13 @@ build_heatmap <- function(hm_sub, filename, title, width) {
     cat(sprintf("Saved: %s (colour limit ±%.1f)\n", filename, lim))
 }
 
+fig_width <- function(n_facet) 1.7 + n_facet * (0.42 * length(heatmap_exposures) + 1.2)
+
 build_heatmap(hm, "heatmap_diet_saltgenes.pdf",
-              "Baseline diet x osmoadaptation genes — HELIUS", width = 14)
+              "Baseline diet x osmoadaptation genes — HELIUS", width = fig_width(2))
 build_heatmap(hm %>% filter(model == "adjusted"), "heatmap_diet_saltgenes_adjusted.pdf",
-              "Baseline diet x osmoadaptation genes — HELIUS (fully adjusted)", width = 8)
+              "Baseline diet x osmoadaptation genes — HELIUS (fully adjusted)",
+              width = fig_width(1))
 
 # ── Heatmap: subgroups, Dutch vs SAS ───────────────────────────────────────────
 hm_sub <- add_signed_logp(res_sub) %>%
@@ -506,7 +525,7 @@ hm_sub <- add_signed_logp(res_sub) %>%
            panel = factor(subgroup, levels = eth_labels))
 build_heatmap(hm_sub, "heatmap_diet_saltgenes_by_ethnicity.pdf",
               "Baseline diet x osmoadaptation genes — HELIUS, by ethnicity (adjusted: Age, Sex, PPI, BMI)",
-              width = 14)
+              width = fig_width(2))
 
 # ── Forest: gene load / richness per exposure ──────────────────────────────────
 fp <- res %>%

@@ -21,7 +21,7 @@ library(ggthemes)
 
 source("scripts/profile_detectors.R")
 
-out_dir <- "results/1_helius/profile_v8_v9_shift"
+out_dir <- "results/1_helius/2_profiling/profile_v8_v9_shift"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 # ── The two matrices on one key ────────────────────────────────────────────────

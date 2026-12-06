@@ -9,7 +9,7 @@
 # Exposures: each focal genus separately, plus an aggregate osmo-rich load
 #            (summed abundance of the focal set).
 # Outcomes:  SBP, DBP, MAP (lm) and HT_BPMed (logistic).
-# Model:     y ~ log_abundance + Age + Sex + EthnicityTot; FDR per outcome
+# Model:     y ~ log_abundance + Age + Sex; FDR per outcome
 #            across the genera tested.
 # Prevalence filter: genus present in >=10% of baseline samples.
 #
@@ -55,12 +55,16 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-set_dir <- "results/1_helius/osmorich_genera"
-out_dir <- "results/1_helius/osmorich_genera_bp"
+set_dir <- "results/1_helius/3_osmorich/osmorich_genera"
+# Cohort switch (SALTBEAM_HELIUS_COHORT); sourced here because out_dir is set
+# before this script's other shared files are loaded.
+source("scripts/helius_cohort.R")
+
+out_dir <- cohort_out("results/1_helius/3_osmorich/osmorich_genera_bp")
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 detect_thr   <- 0.10
-covars       <- c("Age", "Sex", "EthnicityTot")
+covars       <- c("Age", "Sex")
 outcomes_lm  <- c("SBP", "DBP", "MAP")
 outcomes_bin <- c("HT_BPMed")
 
@@ -70,7 +74,7 @@ norm_genus <- function(x) str_to_lower(str_remove(str_remove(x, "_[A-Z]+$"), "^C
 # SECTION 1: BASELINE COHORT AND GENUS ABUNDANCE
 # ══════════════════════════════════════════════════════════════════════════════
 
-clin <- readRDS("data/HELIUS/clinicaldata_long.RDS") %>%
+clin <- helius_clinical() %>%
     filter(timepoint == "baseline") %>%
     mutate(MAP = (SBP + 2 * DBP) / 3)
 
@@ -254,7 +258,7 @@ agg <- reduce(list(
 ), ~ inner_join(.x, .y, by = "sampleID"))
 
 # Enterobacteriaceae at the MetaPhlAn family rank, not just the focal genera, so
-# the covariate is the whole family rather than the part that scored osmo-rich.
+# the covariate is the whole family, not the part that scored osmo-rich.
 entero_cols <- which(species_map$mp_family == "Enterobacteriaceae")
 agg <- agg %>%
     left_join(tibble(sampleID = rownames(abund),

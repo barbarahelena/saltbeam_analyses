@@ -68,12 +68,12 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-out_dir <- "results/1_helius/saltgenes_helius_carrieradj"
+out_dir <- cohort_out("results/1_helius/2_profiling/saltgenes_helius_carrieradj")
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 min_genes_detected <- 10
 detect_thr         <- 0.10
-covars             <- c("Age", "Sex", "EthnicityTot")
+covars             <- c("Age", "Sex")
 
 norm_genus <- function(x) str_to_lower(str_remove(str_remove(x, "_[A-Z]+$"), "^Candidatus "))
 
@@ -81,7 +81,7 @@ norm_genus <- function(x) str_to_lower(str_remove(str_remove(x, "_[A-Z]+$"), "^C
 # SECTION 1: PAIRED COHORT AND GENE PANEL
 # ══════════════════════════════════════════════════════════════════════════════
 
-clin <- readRDS("data/HELIUS/clinicaldata_long.RDS") %>%
+clin <- helius_clinical() %>%
     mutate(MAP = (SBP + 2 * DBP) / 3,
            timepoint = factor(timepoint, levels = c("baseline", "follow-up")))
 
@@ -123,7 +123,7 @@ df <- bind_cols(df, as_tibble(log_mat))
 abund   <- readRDS("data/HELIUS/shotgun_abundance.RDS")        # samples x species
 taxtab  <- readRDS("data/HELIUS/shotgun_taxtable.RDS")         # species -> lineage
 
-carriers_genus <- read.csv2("results/1_helius/saltgenes_assembly_helius/saltgene_carriers_genus.csv",
+carriers_genus <- read.csv2("results/1_helius/1_annotation/saltgenes_assembly_helius/saltgene_carriers_genus.csv",
                             stringsAsFactors = FALSE) %>%
     mutate(across(c(classifiable, carrier, housekeeping), ~ as.logical(as.character(.)))) %>%
     filter(classifiable, carrier) %>%
@@ -175,6 +175,13 @@ cat(sprintf("Samples with both gene and carrier-abundance data: %d (participants
 
 continuous_outcomes <- c("SBP", "DBP", "MAP", "BMI", "WHR", "HbA1c", "TC", "HDL", "LDL", "Trig")
 binary_outcomes     <- c("HT_BPMed", "MetSyn", "DM")
+# In the nodm cohort the reported outcomes are the BP panel only: DM has no
+# cases there, and HbA1c among people selected for not being diabetic is a
+# restricted-range variable whose coefficient does not mean what the
+# full-cohort one means. See scripts/helius_cohort.R.
+continuous_outcomes <- cohort_keep_outcomes(continuous_outcomes)
+binary_outcomes     <- cohort_keep_outcomes(binary_outcomes)
+
 outcome_cols        <- c(continuous_outcomes, binary_outcomes)
 bp_outcomes         <- c("SBP", "DBP", "MAP")
 
@@ -201,7 +208,7 @@ fit_pair <- function(w, gene, outcome, exposure, binary) {
             ca_delta = .data[[paste0("f_", ca)]] - .data[[paste0("b_", ca)]],
             y        = .data[[paste0("f_", outcome)]],
             y_base   = .data[[paste0("b_", outcome)]],
-            Age = b_Age, Sex = b_Sex, EthnicityTot = b_EthnicityTot,
+            Age = b_Age, Sex = b_Sex,
             b_AntiHT, f_AntiHT
         )
     if (binary) d <- d %>% filter(y_base == "No")
@@ -214,7 +221,7 @@ fit_pair <- function(w, gene, outcome, exposure, binary) {
     # the mean); for the baseline exposure it IS x.
     base_terms <- if (exposure == "change") "x + x_base" else "x"
     y_term     <- if (binary) "" else " + y_base"
-    rhs_un  <- paste0(base_terms, y_term, " + Age + Sex + EthnicityTot")
+    rhs_un  <- paste0(base_terms, y_term, " + Age + Sex")
     rhs_adj <- paste0(rhs_un, " + ca_base", if (exposure == "change") " + ca_delta" else "")
 
     grab <- function(rhs) {

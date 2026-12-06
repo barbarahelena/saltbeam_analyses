@@ -1,26 +1,39 @@
 # Osmoadaptation gene x outcome associations — summary heatmap, HELIUS
 # Barbara Verhaar, bjh.verhaar@gmail.com
 #
-# Question: across all 13 outcomes and both visits, which osmoadaptation
-# genes show a consistent, directional association with BP / cardiometabolic
-# outcomes — a single overview of the per-gene results from 1a (baseline)
-# and 1b (follow-up), rather than paging through 13 outcome-level CSVs x 2
-# visits.
+# Question: within each outcome construct, which osmoadaptation genes show a
+# consistent, directional association across both visits — a summary of the
+# per-gene results from 1a (baseline) and 1b (follow-up) in place of paging
+# through 13 outcome-level CSVs x 2 visits.
+#
+# ONE HEATMAP PER OUTCOME PANEL. The 13 outcomes are four constructs — BP,
+# glucose, lipids, adiposity — and putting all 13 in one grid made the figure
+# look like 13 independent questions when SBP/DBP/MAP correlate above 0.9 and
+# TC/LDL at 0.965. Each panel now gets its own figure, with FDR charged across
+# every gene and every outcome inside it. See scripts/outcome_panels.R.
+#
+# Eight figures: four panels x two models (adjusted y ~ x + Age + Sex,
+# unadjusted y ~ x). Comparing the two shows how much of the pattern is
+# covariate structure.
 #
 # Design: reads the already-fitted per-gene results
-# (results/1_helius/saltgenes_helius_{baseline,followup}/lm_all_results.csv)
-# rather than refitting models — this script is a summary view of 1a/1b, not
-# a new analysis. One row per gene x outcome x timepoint x model —
+# (results/1_helius/2_profiling/saltgenes_helius_{baseline,followup}/lm_all_results.csv)
+# and does not refit anything. One row per gene x outcome x timepoint x model —
 #   cell colour = sign(beta) * -log10(p)  (direction + strength, on one scale
 #                 for both lm and glm terms, since sign(beta) means the same
 #                 thing in both: higher gene abundance -> higher/more-likely
 #                 outcome)
-#   cell label  = significance stars from 1a/1b (p<0.05 / 0.01 / 0.001)
-# Two heatmaps are produced, one per model: adjusted (y ~ x + Age)
-# and unadjusted (y ~ x). Comparing the two shows how much of
-# the baseline-vs-follow-up pattern in the adjusted heatmap survives without
-# covariate adjustment. Each heatmap gets its own gene ordering (hierarchical
-# clustering of that model's association profile), since adjustment can
+#   cell label  = stars from the panel-wise q in 1a/1b: * q<0.05, ** q<0.01,
+#                 *** q<0.001, and a middle dot where the cell reached nominal
+#                 p<0.05 and did not survive the correction
+#
+# The two visits were corrected separately, each inside its own panel, because
+# they are two independently fitted samples. Pooling them would double every
+# family and blur the thing these figures exist to show: whether a hit at
+# baseline is still there at the second visit.
+#
+# Each figure gets its own gene ordering (hierarchical clustering of that
+# panel-and-model's association profile), since adjustment and construct both
 # change which genes group together.
 #
 # CVD is excluded (see 1a/1b) — too few cases to power a per-gene test.
@@ -28,6 +41,13 @@
 library(tidyverse)
 library(ggthemes)
 library(ggsci)
+
+# Outcome panels, their labels and the per-panel FDR legend.
+source("scripts/outcome_panels.R")
+
+# Cohort switch (SALTBEAM_HELIUS_COHORT): this script reads and writes the
+# active cohort's result directories.
+source("scripts/helius_cohort.R")
 
 # ── Theme ──────────────────────────────────────────────────────────────────────
 theme_Publication <- function(base_size = 14, base_family = "sans") {
@@ -58,34 +78,32 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-dir.create("results/1_helius/saltgenes_helius", recursive = TRUE, showWarnings = FALSE)
+# The two visits' per-cohort result directories, written by 1a and 1b.
+in_baseline <- cohort_out("results/1_helius/2_profiling/saltgenes_helius_baseline")
+in_followup <- cohort_out("results/1_helius/2_profiling/saltgenes_helius_followup")
+out_dir <- cohort_out("results/1_helius/2_profiling/saltgenes_helius")
+dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 1 — LOAD 1a / 1b RESULTS (BOTH MODELS)
 # ══════════════════════════════════════════════════════════════════════════════
 
 res <- bind_rows(
-    read.csv2("results/1_helius/saltgenes_helius_baseline/lm_all_results.csv", stringsAsFactors = FALSE) %>%
+    read.csv2(file.path(in_baseline, "lm_all_results.csv"), stringsAsFactors = FALSE) %>%
         as_tibble() %>% mutate(timepoint = "baseline"),
-    read.csv2("results/1_helius/saltgenes_helius_followup/lm_all_results.csv", stringsAsFactors = FALSE) %>%
+    read.csv2(file.path(in_followup, "lm_all_results.csv"), stringsAsFactors = FALSE) %>%
         as_tibble() %>% mutate(timepoint = "follow-up")
 )
 
 # Excluded from the heatmap: opuAC, opuCC, betA are each carried by
 # essentially one bacterial phylum in this cohort, so their signal reflects
-# that phylum's presence/abundance rather than a broadly-shared
+# that phylum's presence/abundance and not a broadly-shared
 # osmoadaptation response; otsA_otsB_fused is a fused ORF call that
 # overlaps otsB (both pass the detection filter separately), which raises
 # more annotation questions than it answers. The underlying 1a/1b model fits
 # and CSVs are untouched — this filter only affects what's plotted here.
 exclude_genes <- c("opuAC", "opuCC", "betA", "otsA_otsB_fused")
 res <- res %>% filter(!gene %in% exclude_genes)
-
-outcome_labels <- c(
-    SBP = "SBP", DBP = "DBP", MAP = "MAP", BMI = "BMI", WHR = "WHR",
-    HbA1c = "HbA1c", TC = "Total chol.", HDL = "HDL", LDL = "LDL", Trig = "Triglycerides",
-    HT_BPMed = "Hypertension", MetSyn = "Metabolic syndrome", DM = "Diabetes"
-)
 
 # signed_logp is capped at 8 (p ~ 1e-8): 1a/1b store pval rounded to 5
 # decimals, so a handful of very strong unadjusted associations (e.g. HbA1c,
@@ -95,8 +113,8 @@ outcome_labels <- c(
 signed_logp_cap <- 8
 
 res <- res %>%
+    add_outcome_panel() %>%
     mutate(
-        outcome     = factor(outcome, levels = names(outcome_labels)),
         timepoint   = factor(timepoint, levels = c("baseline", "follow-up")),
         model       = factor(model, levels = c("adjusted", "unadjusted")),
         signed_logp = pmax(pmin(sign(estimate) * -log10(pval), signed_logp_cap), -signed_logp_cap)
@@ -105,9 +123,18 @@ res <- res %>%
 cat(sprintf("Loaded %d gene x outcome x timepoint x model results (%d genes, %d outcomes)\n",
             nrow(res), n_distinct(res$gene), n_distinct(res$outcome)))
 
-write.csv2(res %>% select(gene, outcome, timepoint, model, n, estimate, pval, qval, sig, signed_logp) %>%
-               arrange(model, gene, outcome, timepoint),
-           "results/1_helius/saltgenes_helius/heatmap_saltgenes_outcomes_data.csv", row.names = FALSE)
+cat("\n=== Cells per panel, and how many survive the panel FDR from 1a/1b ===\n")
+print(as.data.frame(res %>%
+    group_by(panel, model, timepoint) %>%
+    summarise(cells = n(),
+              nominal = sum(pval < 0.05, na.rm = TRUE),
+              q05 = sum(qval < 0.05, na.rm = TRUE), .groups = "drop")),
+    row.names = FALSE)
+
+write.csv2(res %>% select(panel, gene, outcome, timepoint, model, n, estimate,
+                          pval, qval, sig, signed_logp) %>%
+               arrange(panel, model, gene, outcome, timepoint),
+           file.path(out_dir, "heatmap_saltgenes_outcomes_data.csv"), row.names = FALSE)
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 2 — HEATMAP (one per model)
@@ -117,8 +144,12 @@ write.csv2(res %>% select(gene, outcome, timepoint, model, n, estimate, pval, qv
 # cells (missing cells treated as "no association", 0, for clustering only —
 # they stay blank in the plotted heatmap).
 
-build_heatmap <- function(res_model, model_name, file_suffix, subtitle) {
-    prof_mat <- res_model %>%
+build_heatmap <- function(res_cell, panel, model_name) {
+    if (nrow(res_cell) == 0) {
+        cat(sprintf("  %s / %s: no cells, skipped\n", panel, model_name))
+        return(invisible(NULL))
+    }
+    prof_mat <- res_cell %>%
         mutate(col = paste(outcome, timepoint, sep = "__")) %>%
         select(gene, col, signed_logp) %>%
         pivot_wider(names_from = col, values_from = signed_logp) %>%
@@ -127,21 +158,25 @@ build_heatmap <- function(res_model, model_name, file_suffix, subtitle) {
     prof_mat[is.na(prof_mat)] <- 0
     gene_order <- rownames(prof_mat)[hclust(dist(prof_mat), method = "average")$order]
 
-    res_model <- res_model %>% mutate(gene = factor(gene, levels = gene_order))
-    lim <- max(abs(res_model$signed_logp), na.rm = TRUE)
+    res_cell <- res_cell %>%
+        mutate(gene = factor(gene, levels = gene_order),
+               outcome = fct_drop(outcome))
+    lim <- max(abs(res_cell$signed_logp), na.rm = TRUE)
+    n_out <- n_distinct(res_cell$outcome)
 
-    p <- ggplot(res_model, aes(x = outcome, y = gene, fill = signed_logp)) +
+    p <- ggplot(res_cell, aes(x = outcome, y = gene, fill = signed_logp)) +
         geom_tile(colour = "white") +
-        geom_text(aes(label = sig), size = 2.8, vjust = 0.75, na.rm = TRUE) +
+        panel_sig_layers(4.6) +
         scale_fill_gradientn(
             colours = c("#2166AC", "#F7F7F7", "#B2182B"), limits = c(-lim, lim),
             na.value = "grey95", name = "sign(β) × -log10(p)"
         ) +
-        scale_x_discrete(labels = outcome_labels) +
+        scale_x_discrete(labels = panel_outcome_labels(panel)) +
         facet_grid(~ timepoint) +
         labs(x = "", y = "",
-             title = sprintf("Osmoadaptation gene x outcome associations — HELIUS (%s)", model_name),
-             subtitle = subtitle) +
+             title = sprintf("Osmoadaptation genes vs %s — HELIUS (%s)",
+                             outcome_panel_label(panel), model_name),
+             subtitle = panel_fdr_legend(panel, nrow(res_cell) / 2)) +
         theme_Publication() +
         theme(
             axis.text.x = element_text(angle = 45, hjust = 1),
@@ -149,15 +184,21 @@ build_heatmap <- function(res_model, model_name, file_suffix, subtitle) {
             legend.key.width = unit(1.2, "cm")
         )
 
-    filename <- sprintf("results/1_helius/saltgenes_helius/heatmap_saltgenes_outcomes%s.pdf", file_suffix)
-    ggsave(filename, p, width = 11, height = 0.3 * length(gene_order) + 3, limitsize = FALSE, device = cairo_pdf)
+    filename <- sprintf(file.path(out_dir, "heatmap_saltgenes_%s%s.pdf"),
+                        outcome_panel_slug(panel),
+                        if (model_name == "adjusted") "" else "_unadjusted")
+    ggsave(filename, p,
+           width = max(5.5, 1.3 * n_out * 2 + 2.6),
+           height = 0.3 * length(gene_order) + 3.4,
+           limitsize = FALSE, device = cairo_pdf)
     cat(sprintf("Saved: %s\n", filename))
     invisible(p)
 }
 
-stars_legend <- "* p<0.05   ** p<0.01   *** p<0.001"
+for (pn in outcome_panel_levels) {
+    for (m in c("adjusted", "unadjusted")) {
+        build_heatmap(res %>% filter(panel == pn, model == m), pn, m)
+    }
+}
 
-build_heatmap(res %>% filter(model == "adjusted"), "adjusted", "", stars_legend)
-build_heatmap(res %>% filter(model == "unadjusted"), "unadjusted", "_unadjusted", stars_legend)
-
-message("\nDone. Results written to results/1_helius/saltgenes_helius/")
+message(sprintf("\nDone. Results written to %s/", out_dir))

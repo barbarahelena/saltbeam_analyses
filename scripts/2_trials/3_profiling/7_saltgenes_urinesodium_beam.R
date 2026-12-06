@@ -23,7 +23,7 @@
 #               lm(y ~ exposure_z + Age + Sex + BMI), adjusted — both on
 #               the same complete-case sample
 #   The single PPI user (BEAM_909, from free-text history) is excluded
-#   rather than adjusted for — a one-person indicator is equivalent.
+#   instead of adjusted for — a one-person indicator is equivalent.
 #   n ~ 20, so this is exploratory: FDR per model x exposure across genes.
 
 library(tidyverse)

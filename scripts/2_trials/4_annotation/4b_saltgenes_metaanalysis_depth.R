@@ -102,7 +102,7 @@ report_detector_classes()
 # Functional-class grouping of the full core gene panel (identical to
 # scripts/2_trials/4_annotation/4_saltgenes_assembly.R). Glycine betaine is split by
 # mechanism into two classes: "Glycine betaine synthesis" (betA, betB, and
-# opuB — opuB feeds choline to betA/betB rather than importing betaine
+# opuB — opuB feeds choline to betA/betB instead of importing betaine
 # itself, so it belongs with the pathway it supplies) and "Glycine betaine
 # transport" (opuA, opuC, betL, proX — ABC/BCCT systems that import
 # preformed betaine/proline betaine directly, homologous to opuB but not
@@ -111,7 +111,7 @@ report_detector_classes()
 # solutes to split out). "Compatible-solute transport" is reserved for proP,
 # the one genuinely broad-specificity transporter in the panel (proline,
 # glycine betaine, and more) that isn't tied to a single named solute.
-# Ion-homeostasis genes are split into two classes rather than one: Na+/H+
+# Ion-homeostasis genes are split into two classes, not one: Na+/H+
 # antiport (mrpA-G, nhaA) is an active hyperosmotic/sodium-toxicity
 # response, while mechanosensitive channels (mscL, mscS) are passive
 # turgor-relief valves that fire on hypoosmotic shock — opposite-direction
@@ -225,7 +225,7 @@ cat(sprintf("\nBins with usable depth data: SALT3 %d  |  BEAM (placebo, V2/V4) %
 depth_long <- bind_rows(depth_salt, depth_beam)
 
 # Per-bin pseudocount: half that bin's own smallest observed non-zero depth,
-# rather than one constant shared across bins of very different typical depth.
+# instead of one constant shared across bins of very different typical depth.
 bin_pseudo <- depth_long %>%
     filter(depth > 0) %>%
     group_by(bin_id) %>%
@@ -568,7 +568,7 @@ build_meta_gene_heatmap <- function(bins, file_suffix, title_suffix, genes_filte
 # Genes carried by >=90% of the matched assemblies are also dropped: they
 # don't discriminate between taxa in the heatmap — every row lights up
 # regardless of the taxon (a gene needs a real carrier/non-carrier contrast
-# to be informative). Derived from the matched bins each run rather than
+# to be informative). Derived from the matched bins each run instead of
 # hard-coded, since which genes are near-universal shifts with the annotation.
 gene_depth_estimate_cutoff <- 0
 gene_depth_p_cutoff        <- 0.2
@@ -694,7 +694,7 @@ top10_genes <- lm_by_gene_relaxed %>% arrange(desc(estimate)) %>% slice_head(n =
 carrier_colours <- c("Non-carrier" = "grey70", "Carrier" = "#08306B")
 
 # p-values reuse the linear regression already computed above (min_n=10 run)
-# rather than recomputing, so the label matches the forest plot exactly.
+# instead of recomputing, so the label matches the forest plot exactly.
 gene_violin_lab <- lm_by_gene_relaxed %>%
     filter(item %in% top10_genes) %>%
     mutate(gene_lab = sprintf("%s (n=%d vs %d, p=%.3f)", item, n_present, n_absent, pval)) %>%

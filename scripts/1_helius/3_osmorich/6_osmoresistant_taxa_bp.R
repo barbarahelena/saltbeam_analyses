@@ -8,7 +8,7 @@
 #   step 1  score every classifiable taxon on the core panel (gene_panel.R) from
 #           the carrier catalogue, and split into osmoresistant (top tercile) vs
 #           osmosensitive (bottom tercile)
-#   step 2  per taxon, y ~ log10(relative depth) + Age + Sex + EthnicityTot + n_bins
+#   step 2  per taxon, y ~ log10(relative depth) + Age + Sex + n_bins
 #
 # Abundance is bin depth, not MetaPhlAn: the catalogue and the depth table share
 # the GTDB namespace, so no taxon is lost to name matching and sp<digits>
@@ -18,7 +18,7 @@
 # The osmosensitive set is the control the design needs: if carrying the
 # machinery matters, abundance should track BP in the resistant set and not in
 # the sensitive one. That contrast is tested directly, as a group x abundance
-# interaction, rather than read off two separate hit rates.
+# interaction, not read off two separate hit rates.
 #
 # Section 1: Score and classify taxa
 # Section 2: Per-taxon abundance vs BP
@@ -61,14 +61,24 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-assembly_dir <- "results/1_helius/saltgenes_assembly_helius"
-out_dir      <- "results/1_helius/osmoresistant_taxa_bp"
+assembly_dir <- "results/1_helius/1_annotation/saltgenes_assembly_helius"
+out_dir <- cohort_out("results/1_helius/3_osmorich/osmoresistant_taxa_bp")
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 detect_thr     <- 0.10
-cut_resistant  <- 3   # carries >=3 of the 18 core families
+# This script scores a taxon by how many CORE FAMILIES it carries, which is a
+# different quantity from the mechanism count osmo_cuts() cuts in
+# gene_panel.R: families, not distinct mechanisms, so the numbers are not
+# comparable and the two sets of cuts are deliberately separate.
+#
+# These cuts were checked against the current panel rather than inherited: they
+# leave 7 osmoresistant and 22 osmosensitive genera among the 32 testable, and
+# 6 against 16 among species. Under the panel as it stood earlier today every
+# testable taxon landed in osmoresistant and the control arm was empty, which
+# is what stopped this script.
+cut_resistant  <- 3   # carries >=3 core families
 cut_sensitive  <- 1   # carries at most 1; score 2 is the excluded middle
-covars       <- c("Age", "Sex", "EthnicityTot")
+covars       <- c("Age", "Sex")
 tech_covar   <- "n_bins"
 outcomes_lm  <- c("SBP", "DBP", "MAP")
 outcomes_bin <- c("HT_BPMed")
@@ -106,7 +116,7 @@ depth <- map_dfr(1:3, function(b)
     mutate(bin_id = str_remove(bin, "[.]fa$")) %>%
     filter(!str_detect(bin, "Unbinned"))
 
-clin <- readRDS("data/HELIUS/clinicaldata_long.RDS") %>%
+clin <- helius_clinical() %>%
     filter(timepoint == "baseline") %>%
     mutate(MAP = (SBP + 2 * DBP) / 3)
 
@@ -348,7 +358,7 @@ p_cont <- sp_res %>%
          y = "mmHg per log10 relative abundance",
          title = "Each species' abundance-blood-pressure slope against its osmoadaptation score",
          subtitle = paste0(n_distinct(sp_res$taxon),
-                           " species, depth abundance, adjusted for age, sex, ethnicity and bin count.\n",
+                           " species, depth abundance, adjusted for age, sex and bin count.\n",
                            "Point size = precision; red line = inverse-variance weighted fit. ",
                            "A rising line is what the hypothesis predicts.")) +
     theme_Publication() +

@@ -11,10 +11,10 @@
 # handling, and Trk/Ktr/Kdp are the bacterial K+ uptake systems. A taxon that
 # takes up luminal K+ is doing something with direct cardiovascular relevance,
 # whatever its osmotic significance. So K+ carriage is tested here as an
-# exposure in its own right rather than as a component of an osmoadaptation
+# exposure in its own right, not as a component of an osmoadaptation
 # score.
 #
-# The systems are tested SEPARATELY rather than pooled, because they are not
+# The systems are tested SEPARATELY and not pooled, because they are not
 # interchangeable and because their carrier sets overlap almost entirely — most
 # kdpA carriers also carry trkA, so testing "kdpA carriers" against everything
 # else largely re-tests trkA. Two designs avoid that: mutually exclusive
@@ -29,7 +29,7 @@
 # interaction. That is the main limitation of everything below.
 #
 # The aggregate design of script 10 is used throughout: one exposure, one test
-# per outcome, so this adds a handful of tests rather than another scan.
+# per outcome, so this adds a handful of tests, not another scan.
 #
 # Section 1: Potassium carriage across genera
 # Section 2: Aggregate K+ exposure vs BP
@@ -70,13 +70,28 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-assembly_dir <- "results/1_helius/saltgenes_assembly_helius"
-out_dir      <- "results/1_helius/potassium_panel_bp"
+assembly_dir <- "results/1_helius/1_annotation/saltgenes_assembly_helius"
+out_dir <- cohort_out("results/1_helius/3_osmorich/potassium_panel_bp")
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
-k_genes     <- c("kdpA", "ktrA", "trkA")
+# The K+ families this script was written around are kdpA, ktrA and trkA. The
+# omnipresent-gene filter (scripts/omnipresent_genes.R) removes ktrA and trkA
+# from the carrier catalogue, so they are not available here at all.
+#
+# That filter and this script disagree on principle, and the disagreement is
+# worth stating rather than resolving silently. The filter drops a family for
+# being carried by most bins, on the ground that it cannot discriminate taxa.
+# This script's premise is that near-universal K+ carriage is uninformative
+# about OSMOTIC adaptation and still informative about blood pressure, since
+# dietary K+ lowers BP whatever the family's osmotic meaning. The filter
+# therefore removes the two exposures this script exists to test, for a reason
+# the script's own header rejects.
+#
+# Resolved against what the catalogue actually holds, so the script runs and
+# reports the gap instead of failing on a missing column.
+k_genes_intended <- c("kdpA", "ktrA", "trkA")
 detect_thr  <- 0.10
-covars      <- c("Age", "Sex", "EthnicityTot")
+covars      <- c("Age", "Sex")
 outcomes    <- c("MAP", "SBP", "DBP")
 
 norm_genus <- function(x) str_to_lower(str_remove(str_remove(x, "_[A-Z]+$"), "^Candidatus "))
@@ -90,6 +105,19 @@ carriers <- read.csv2(file.path(assembly_dir, "saltgene_carriers_genus.csv"),
     mutate(across(c(classifiable, carrier, housekeeping), ~ as.logical(as.character(.))),
            carriage = as.numeric(str_replace(as.character(carriage), ",", ".")))
 
+k_genes <- intersect(k_genes_intended, unique(carriers$gene))
+cat(sprintf("K+ families intended: %s\n", paste(k_genes_intended, collapse = ", ")))
+cat(sprintf("K+ families available in the catalogue: %s\n",
+            if (length(k_genes)) paste(k_genes, collapse = ", ") else "NONE"))
+if (length(k_genes) < length(k_genes_intended)) {
+    cat(sprintf("REMOVED by the omnipresent-gene filter: %s — the separate-systems\n",
+                paste(setdiff(k_genes_intended, k_genes), collapse = ", ")))
+    cat("design below covers only what is left; see this script's header.\n")
+}
+if (length(k_genes) == 0) {
+    stop("No K+ families left in the carrier catalogue — this script has nothing to test")
+}
+
 k_wide <- carriers %>%
     filter(classifiable, gene %in% k_genes) %>%
     select(taxon, gene, carrier) %>%
@@ -101,13 +129,14 @@ cat("Potassium carriage across classifiable genera:\n")
 print(as.data.frame(carriers %>% filter(classifiable, gene %in% k_genes) %>%
     group_by(gene) %>% summarise(pct_carrier = round(100 * mean(carrier), 1), .groups = "drop")))
 cat("\nNumber of K+ systems per genus:\n"); print(table(k_wide$k_count))
-cat("\nCo-occurrence of the three systems:\n")
-print(as.data.frame(k_wide %>% count(kdpA, ktrA, trkA, name = "n_genera") %>% arrange(desc(n_genera))))
+cat(sprintf("\nCo-occurrence of the %d available systems:\n", length(k_genes)))
+print(as.data.frame(k_wide %>% count(across(all_of(k_genes)), name = "n_genera") %>%
+                        arrange(desc(n_genera))))
 
 k_norm <- k_wide %>%
     group_by(gen_norm) %>%
     summarise(k_count = max(k_count),
-              kdpA = any(kdpA), ktrA = any(ktrA), trkA = any(trkA), .groups = "drop")
+              across(all_of(k_genes), ~ any(.x)), .groups = "drop")
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 2: AGGREGATE K+ EXPOSURE VS BP
@@ -115,7 +144,7 @@ k_norm <- k_wide %>%
 
 abund  <- readRDS("data/HELIUS/shotgun_abundance.RDS")
 taxtab <- readRDS("data/HELIUS/shotgun_taxtable.RDS")
-clin   <- readRDS("data/HELIUS/clinicaldata_long.RDS") %>%
+clin   <- helius_clinical() %>%
     filter(timepoint == "baseline") %>%
     mutate(MAP = (SBP + 2 * DBP) / 3)
 
@@ -182,9 +211,11 @@ print(as.data.frame(dose %>% select(k_count, outcome, n_species, estimate, lo, h
 # (a) Mutually exclusive carriage patterns. Each species belongs to exactly one
 # group, so the exposures do not overlap and each pattern is its own contrast.
 sp_map <- sp_map %>%
-    mutate(pattern = paste0(if_else(kdpA, "kdpA", ""), if_else(ktrA, "+ktrA", ""),
-                            if_else(trkA, "+trkA", "")) %>%
-               str_replace("^\\+", "") %>% na_if("") %>% replace_na("none"))
+    mutate(pattern = pmap_chr(across(all_of(k_genes)), function(...) {
+        flags <- c(...)
+        hit <- k_genes[!is.na(flags) & flags]
+        if (length(hit)) paste(hit, collapse = "+") else "none"
+    }))
 
 pat_n <- sp_map %>% count(pattern, name = "n_species") %>% arrange(desc(n_species))
 cat("\n=== mutually exclusive carriage patterns ===\n"); print(as.data.frame(pat_n))
@@ -247,7 +278,7 @@ p <- ggplot(plot_dat, aes(x = estimate, y = exposure, colour = pval < 0.05)) +
                         labels = c("FALSE" = "p >= 0.05", "TRUE" = "p < 0.05"), name = NULL) +
     labs(x = "mmHg per log10 relative abundance of the carrying taxa", y = NULL,
          title = "Bacterial potassium transport as a blood-pressure exposure",
-         subtitle = paste0("Adjusted for age, sex and ethnicity. HELIUS holds no potassium ",
+         subtitle = paste0("Adjusted for age and sex. HELIUS holds no potassium ",
                            "measurement, dietary or biochemical,\nso intake cannot be ",
                            "adjusted for — these are carriage associations only.")) +
     theme_Publication() +

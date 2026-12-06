@@ -256,7 +256,7 @@ df_wide <- as.data.frame(mat) %>%
 # ── Log10-transform ──────────────────────────────────────────────────────────────
 # log10(relative abundance + pseudocount), per species independently. The
 # pseudocount itself is per-species too: half that species' own smallest
-# observed non-zero abundance, rather than one constant shared across
+# observed non-zero abundance, instead of one constant shared across
 # species of very different typical abundance.
 species_mat <- as.matrix(mat[meta$sample_id, ])
 log_pseudo <- apply(species_mat, 2, function(x) {
@@ -274,7 +274,7 @@ df_log <- meta %>% left_join(mat_log, by = "sample_id")
 # Reduces the species tested to those with adequate signal in the pooled
 # sample, which shrinks the FDR family size without touching the p-values
 # themselves (the filter uses raw abundance, not the test statistic). Applied
-# on the pooled sample rather than independently per study, for consistency
+# on the pooled sample and not independently per study, for consistency
 # with the one-stage pooled model below.
 abund_thr <- 0.05
 prev_thr  <- 0.30

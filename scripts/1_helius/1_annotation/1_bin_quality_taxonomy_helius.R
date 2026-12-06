@@ -8,7 +8,7 @@
 #
 # This script is the shared foundation for the rest of 2_annotation/: it
 # writes bin_annotation_merged.csv, and every other script in this folder
-# reads that CSV rather than re-deriving the merge itself (a deliberate
+# reads that CSV instead of re-deriving the merge itself (a deliberate
 # departure from the "every script stands alone" convention used elsewhere
 # in this repo — chosen here because the merge is the expensive, easy-to-
 # get-wrong part, and there are 5 downstream scripts that all need it
@@ -73,7 +73,7 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-out_dir <- "results/1_helius/saltgenes_assembly_helius"
+out_dir <- "results/1_helius/1_annotation/saltgenes_assembly_helius"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 # Two MIMAG tiers, both written out, so downstream scripts declare which bar

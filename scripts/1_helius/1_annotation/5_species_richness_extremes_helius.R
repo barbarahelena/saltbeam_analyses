@@ -69,7 +69,7 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-out_dir <- "results/1_helius/saltgenes_assembly_helius"
+out_dir <- "results/1_helius/1_annotation/saltgenes_assembly_helius"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 # Detector quality: scripts/detector_classes.R, which pins the annotate-scale
@@ -80,7 +80,10 @@ dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 # should use genes_unusable_for("presence"|"absence") explicitly.
 source("scripts/detector_classes.R")
 source("scripts/bin_quality.R")
-genes_excluded <- character(0)
+# Families carried by most bins add no taxonomic contrast; see the header there
+# for the cut and for the three families whose phenotype signal goes with them.
+source("scripts/omnipresent_genes.R")
+genes_excluded <- omnipresent_genes
 
 bin_annotation <- read_csv2(file.path(out_dir, "bin_annotation_merged.csv"), show_col_types = FALSE)
 
@@ -153,7 +156,7 @@ species_richness <- species_richness %>%
 
 # Drop placeholder genera: GTDB gives uncultured/MAG-only lineages
 # alphanumeric codes (CAG-269, UBA11524, F23-B02, Zag111, RUG131, ...)
-# referencing the assembly project that first delineated them, rather than
+# referencing the assembly project that first delineated them, and not
 # a Latin binomial — not a species anyone can currently grow. Every such
 # code contains a digit; validly/informally named genera never do, even
 # their _A/_B/_C polyphyletic-split variants (checked across all 481

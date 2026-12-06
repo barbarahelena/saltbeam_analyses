@@ -35,7 +35,6 @@
 # Section 1: Load & build the bin-level depth / carriage / taxonomy table
 # Section 2: Design diagnostics — informative genera and cell occupancy
 # Section 3: Confirmatory within-genus contrast, per gene
-# Section 4: trk at system level (colocalized operon, better powered than trkA)
 
 library(tidyverse)
 library(ggthemes)
@@ -322,47 +321,4 @@ if (nrow(res_genes) == 0) {
     ggsave(file.path(out_dir, "depth_carrier_withingenus_genes.pdf"), p_forest,
            width = 8, height = max(3, 0.32 * nrow(res_genes) + 1.8))
     cat("Saved: depth_carrier_withingenus_genes.pdf\n")
-}
-
-# ══════════════════════════════════════════════════════════════════════════════
-# SECTION 4: trk AT SYSTEM LEVEL
-# ══════════════════════════════════════════════════════════════════════════════
-
-# Colocalized system calls give trk more informative genera than trkA alone
-# (trkA sits near 80% prevalence, so within many genera every bin carries it
-# and the contrast vanishes). The other eight systems have too few complete
-# carriers in these assemblies to contrast at all — see 5_saltgenes_systems.R.
-read_systems <- function(path, study_name) {
-    read_tsv(path, show_col_types = FALSE) %>%
-        transmute(bin_id, study = study_name, system, present)
-}
-
-systems <- bind_rows(read_systems("data/SALT/merged_systems.tsv", "SALT3"),
-                     read_systems("data/BEAM/merged_systems.tsv", "BEAM"))
-
-bin_system <- bins %>% inner_join(systems, by = c("bin_id", "study"))
-
-sys_informative <- bin_system %>%
-    group_by(system, genus) %>%
-    summarise(n_carrier = sum(present), n_non = sum(!present), .groups = "drop") %>%
-    group_by(system) %>%
-    summarise(genera_informative = sum(n_carrier > 0 & n_non > 0), .groups = "drop") %>%
-    arrange(desc(genera_informative))
-cat("\nInformative genera per system:\n")
-print(as.data.frame(sys_informative))
-
-sys_family <- sys_informative %>% filter(genera_informative >= min_informative) %>% pull(system)
-res_systems <- bind_rows(lapply(sys_family, function(s)
-    fit_withingenus(bin_system %>% filter(system == s), s)))
-
-if (nrow(res_systems) == 0) {
-    cat("No system produced an estimable within-genus model\n")
-} else {
-    res_systems <- res_systems %>%
-        mutate(qval = p.adjust(pval, method = "fdr")) %>%
-        arrange(pval)
-    write.csv2(res_systems, file.path(out_dir, "depth_carrier_withingenus_systems.csv"), row.names = FALSE)
-    cat(sprintf("\nSaved depth_carrier_withingenus_systems.csv — %d system(s) modelled\n", nrow(res_systems)))
-    print(as.data.frame(res_systems %>% select(item, n_bins, n_carrier, n_genera, n_participants,
-                                               estimate, ci_low, ci_high, pval, qval)), digits = 3)
 }

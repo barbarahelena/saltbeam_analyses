@@ -4,7 +4,7 @@
 # Pathway-level counterpart of scripts/2_trials/2_composition/1a_linda_metaanalysis.R —
 # combines the independently-run LinDA differential abundance results from
 # BEAM (placebo, V4 vs V2) and SALT-3 (all participants, HSD vs LSD) via
-# metafor::rma() per pathway. Two-stage (rather than one pooled LinDA call
+# metafor::rma() per pathway. Two-stage (not one pooled LinDA call
 # across both studies) because LinDA's bias correction is computed within
 # each study's own feature matrix — pooling raw feature tables across
 # studies would conflate two different compositional bias corrections.
@@ -168,7 +168,7 @@ run_meta_analysis <- function(beam_file, salt3_file, out_csv, out_pdf_detail, ou
     # Single combined forest plot — pooled REML estimate per pathway (no
     # per-study breakdown), ordered by effect size. Point shape encodes
     # significance after BH correction (closed = q<0.05, open = q>=0.05).
-    # Keyed on pathway_id (guaranteed unique) rather than the truncated
+    # Keyed on pathway_id (guaranteed unique), not the truncated
     # description, since two different pathways can truncate to the same
     # display label.
     res_sig_ord <- res_sig %>%

@@ -21,7 +21,7 @@
 # Gene panel: no detector filter; class per family from scripts/detector_classes.R
 # (annotate-scale benchmark, refdb v9). Housekeeping held out as in the catalogue.
 # Bins: MIMAG-HQ with a GTDB-Tk genus call.
-# Models: y ~ exposure + Age + Sex + EthnicityTot + n_bins, where n_bins carries
+# Models: y ~ exposure + Age + Sex + n_bins, where n_bins carries
 # binning success, which drives both detection and the weighting.
 #
 # Section 1: Bin depth, taxonomy and per-bin osmo-richness
@@ -83,12 +83,12 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-assembly_dir <- "results/1_helius/saltgenes_assembly_helius"
-out_dir      <- "results/1_helius/osmorich_depth_bp"
+assembly_dir <- "results/1_helius/1_annotation/saltgenes_assembly_helius"
+out_dir <- cohort_out("results/1_helius/3_osmorich/osmorich_depth_bp")
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 detect_thr         <- 0.10
-covars             <- c("Age", "Sex", "EthnicityTot")
+covars             <- c("Age", "Sex")
 tech_covar         <- "n_bins"
 outcomes_lm        <- c("SBP", "DBP", "MAP")
 outcomes_bin       <- c("HT_BPMed")
@@ -124,7 +124,6 @@ bin_rich <- gene_long %>%
     group_by(bin_id) %>%
     summarise(osmo_rich      = sum(present & gene %in% panel$core),
               osmo_rich_full = sum(present & !gene %in% housekeeping_genes),
-              hk_carrier     = sum(present & gene %in% housekeeping_genes),
               .groups = "drop")
 
 depth <- map_dfr(1:3, function(b)
@@ -164,7 +163,7 @@ sample_exp <- bins %>%
               osmo_weighted     = if (sum(depth) > 0) sum(depth * osmo_rich) / sum(depth) else NA_real_,
               osmo_unweighted   = mean(osmo_rich),
               carrier_depth_frac = if (sum(depth) > 0) sum(depth[osmo_rich >= 5]) / sum(depth) else NA_real_,
-              hk_weighted       = if (sum(depth) > 0) sum(depth * hk_carrier) / sum(depth) else NA_real_,
+              gs_weighted       = if (sum(depth) > 0) sum(depth * as.numeric(genome_size)) / sum(depth) else NA_real_,
               .groups = "drop") %>%
     filter(!is.na(osmo_weighted))
 
@@ -175,7 +174,7 @@ cat(sprintf("osmo_weighted: mean %.2f (SD %.2f) | osmo_unweighted: mean %.2f (SD
             mean(sample_exp$osmo_unweighted), sd(sample_exp$osmo_unweighted),
             cor(sample_exp$osmo_weighted, sample_exp$osmo_unweighted)))
 
-clin <- readRDS("data/HELIUS/clinicaldata_long.RDS") %>%
+clin <- helius_clinical() %>%
     filter(timepoint == "baseline") %>%
     mutate(MAP = (SBP + 2 * DBP) / 3)
 
@@ -191,7 +190,7 @@ fit_one <- function(dat, exposure, outcome, binary, extra = character()) {
            estimate = cf[exposure, 1], se = cf[exposure, 2], pval = cf[exposure, 4])
 }
 
-exposures <- c("osmo_weighted", "osmo_unweighted", "carrier_depth_frac", "hk_weighted")
+exposures <- c("osmo_weighted", "osmo_unweighted", "carrier_depth_frac", "gs_weighted")
 
 res_comm <- bind_rows(
     map_dfr(outcomes_lm, function(o) map_dfr(exposures, function(e) bind_rows(
@@ -208,7 +207,7 @@ res_comm <- bind_rows(
     arrange(outcome, exposure, spec)
 
 write.csv2(res_comm, file.path(out_dir, "community_exposure_models.csv"), row.names = FALSE)
-cat("\nCommunity-level exposures vs BP (hk_weighted is the housekeeping control):\n")
+cat("\nCommunity-level exposures vs BP (gs_weighted is the genome-size control):\n")
 print(as.data.frame(res_comm))
 
 p_comm <- res_comm %>%
@@ -320,7 +319,6 @@ genus_strain <- bins %>%
     mutate(tot = sum(depth)) %>%
     group_by(sampleID, genus, tot) %>%
     summarise(g_osmo_genes    = sum(depth * osmo_rich) / sum(depth),
-              g_hk_genes      = sum(depth * hk_carrier) / sum(depth),
               g_compl   = weighted.mean(as.numeric(completeness), depth),
               g_gsize   = weighted.mean(as.numeric(genome_size), depth),
               g_depth   = sum(depth),
@@ -369,7 +367,7 @@ fit_within <- function(g, outcome, binary, exposure = "g_osmo_genes", adjust_dep
            estimate = cf[exposure, 1], se = cf[exposure, 2], pval = cf[exposure, 4])
 }
 
-grid_within <- expand_grid(exposure = c("g_osmo_genes", "g_hk_genes"), adjust_depth = c(FALSE, TRUE))
+grid_within <- expand_grid(exposure = c("g_osmo_genes", "g_gsize"), adjust_depth = c(FALSE, TRUE))
 
 within_res <- bind_rows(
     map_dfr(outcomes_lm, function(o) map_dfr(genus_elig$genus, function(g)
@@ -413,7 +411,7 @@ meta_pool <- within_res %>%
            p_het = pchisq(Q, df = k - 1, lower.tail = FALSE))
 
 write.csv2(meta_pool, file.path(out_dir, "within_genus_meta.csv"), row.names = FALSE)
-cat("\nPooled within-genus effect (g_hk_genes is the housekeeping control):\n")
+cat("\nPooled within-genus effect (g_gsize is the genome-size control):\n")
 print(as.data.frame(meta_pool))
 
 # All eligible genera, ordered by estimate — NOT filtered by p-value, which
@@ -453,7 +451,9 @@ p_within <- ggplot(plot_dat, aes(x = estimate, y = genus_lab)) +
          y = NULL,
          title = "Within-genus osmoadaptation gene count vs baseline blood pressure",
          subtitle = paste0("One regression per genus, fitted among that genus's carriers only ",
-                           "(n = 40-256), genus abundance adjusted out.\n",
+                           "(n = 40-256), genus abundance left free.\n",
+                           "Abundance is a mediator of this path, not a confounder: ",
+                           "the depth-adjusted direct effect is in within_genus_models.csv.\n",
                            "All ", nrow(genus_elig), " eligible genera shown, ordered by estimate. ",
                            "Red line = inverse-variance pooled effect, band = its 95% CI.")) +
     theme_Publication() +
@@ -477,8 +477,14 @@ ggsave(file.path(out_dir, "within_genus_forest.pdf"), p_within, width = 13, heig
 # of genome size but only 18% of completeness, so genome size is largely a
 # phylogenetic trait and adjusting for it would remove real between-strain
 # biology. It is kept only as a third specification, to show it adds nothing.
-# galE/murB are the control exposure: housekeeping carriage has no salt
-# interpretation, so if it behaves like osmo-gene count the link is assembly.
+#
+# The control EXPOSURE is depth-weighted genome size. It used to be galE/murB
+# carriage, on the reading that housekeeping carriage has no salt
+# interpretation; galE, murB and mazG are in the panel because their
+# combination is reported to induce osmoadaptation, so they were never inert.
+# Genome size has the property the control needs and the genes did not: it
+# drives any per-bin gene count and means nothing about salt. If it behaves
+# like the osmo-gene count, the link is assembly.
 quality_terms <- list("unadjusted"                    = character(),
                       "+ completeness"                = "g_compl",
                       "+ completeness & genome size"  = c("g_compl", "g_gsize"))
@@ -499,7 +505,7 @@ fit_depth <- function(g, exposure = "g_osmo_genes", spec = "unadjusted") {
            estimate = cf[exposure, 1], se = cf[exposure, 2], pval = cf[exposure, 4])
 }
 
-grid_depth <- expand_grid(exposure = c("g_osmo_genes", "g_hk_genes"),
+grid_depth <- expand_grid(exposure = c("g_osmo_genes", "g_gsize"),
                           spec = names(quality_terms))
 
 depth_res <- map_dfr(genus_elig$genus, function(g)
@@ -542,11 +548,11 @@ gs_nc <- near_complete %>%
     group_by(sampleID) %>% mutate(tot = sum(depth)) %>%
     group_by(sampleID, genus, tot) %>%
     summarise(g_osmo_genes = sum(depth * osmo_rich) / sum(depth),
-              g_hk_genes   = sum(depth * hk_carrier) / sum(depth),
+              g_gsize      = weighted.mean(as.numeric(genome_size), depth),
               g_depth      = sum(depth), .groups = "drop") %>%
     mutate(log_g_rel = log10(g_depth / tot))
 
-nc_pool <- map_dfr(c("g_osmo_genes", "g_hk_genes"), function(e) {
+nc_pool <- map_dfr(c("g_osmo_genes", "g_gsize"), function(e) {
     el <- gs_nc %>% group_by(genus) %>%
         summarise(n = n(), s = sd(.data[[e]]), .groups = "drop") %>%
         filter(n >= 30, !is.na(s), s > 0)

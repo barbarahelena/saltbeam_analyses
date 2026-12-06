@@ -145,7 +145,7 @@ mat_baseline[is.na(mat_baseline)] <- 0  # NA = not detected in this sample, i.e.
 gene_load_raw <- rowSums(mat_baseline)
 
 # Pseudocount: half the smallest observed non-zero gene load across
-# participants, rather than an arbitrary fixed constant.
+# participants, not an arbitrary fixed constant.
 log_pseudo <- min(gene_load_raw[gene_load_raw > 0]) / 2
 
 gene_load_tbl <- tibble(

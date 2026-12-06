@@ -34,7 +34,7 @@
 #     can't really verify either way.
 #   - An explicit power table (min detectable Cohen's d by n, via the
 #     noncentral t-distribution) makes the "couple of subjects" caveat
-#     quantitative rather than a vague warning.
+#     quantitative, not a vague warning.
 #
 # Section 1: Pooled paired species-depth table (SALT-3 + BEAM placebo)
 # Section 2: Power context — minimum detectable effect size by n
@@ -135,7 +135,7 @@ depth_beam <- read_bin_depth("data/BEAM/bin_summary.tsv", "BEAM") %>%
 depth_long <- bind_rows(depth_salt, depth_beam)
 
 # Per-bin pseudocount: half that bin's own smallest observed non-zero depth,
-# rather than one constant shared across bins of very different typical depth.
+# instead of one constant shared across bins of very different typical depth.
 bin_pseudo <- depth_long %>%
     filter(depth > 0) %>%
     group_by(bin_id) %>%

@@ -4,7 +4,7 @@
 # Script 7's design, run separately within each level of a stratifying
 # variable. Two stratifications are produced, each into its own subfolder:
 #   by_ethnicity  Dutch vs South-Asian Surinamese — the only two of the six
-#                 HELIUS groups with samples here. Stratifying rather than
+#                 HELIUS groups with samples here. Stratifying instead of
 #                 adjusting means ethnicity cannot absorb salt-intake variation.
 #   by_sex        Male vs Female.
 #
@@ -56,13 +56,13 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-assembly_dir <- "results/1_helius/saltgenes_assembly_helius"
-base_out     <- "results/1_helius/metaphlan_osmo_stratified"
+assembly_dir <- "results/1_helius/1_annotation/saltgenes_assembly_helius"
+base_out <- cohort_out("results/1_helius/3_osmorich/metaphlan_osmo_stratified")
 
 detect_thr    <- 0.10
 cut_resistant <- osmo_cuts()$resistant   # from gene_panel.R
 cut_sensitive <- osmo_cuts()$sensitive
-base_covars   <- c("Age", "Sex", "EthnicityTot")
+base_covars   <- c("Age", "Sex")
 min_stratum_n <- 50
 
 # each entry: the stratifying column and the subfolder its outputs go to
@@ -97,7 +97,7 @@ cat(sprintf("Scoring by distinct mechanism classes; resistant >=%d, sensitive <=
 
 abund  <- readRDS("data/HELIUS/shotgun_abundance.RDS")
 taxtab <- readRDS("data/HELIUS/shotgun_taxtable.RDS")
-clin   <- readRDS("data/HELIUS/clinicaldata_long.RDS") %>%
+clin   <- helius_clinical() %>%
     filter(timepoint == "baseline") %>%
     mutate(MAP = (SBP + 2 * DBP) / 3)
 

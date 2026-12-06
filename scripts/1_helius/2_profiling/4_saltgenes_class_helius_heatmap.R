@@ -1,7 +1,7 @@
 # Osmoadaptation gene classes vs BP / cardiometabolic outcomes — HELIUS
 # Barbara Verhaar, bjh.verhaar@gmail.com
 #
-# Question: rather than testing 34 individual genes (1a/1b/1c) or the whole
+# Question: instead of testing 34 individual genes (1a/1b/1c) or the whole
 # panel pooled into one "gene load" (2a/2b), does a functional CLASS of
 # osmoadaptation genes — glycine betaine transport, trehalose, Na+/H+
 # antiport, etc. — associate with BP / cardiometabolic outcomes as a group?
@@ -17,7 +17,7 @@
 #               class-level analogue of 2a/2b's gene_load, computed per
 #               class instead of pooled across the whole panel
 #   outcome   = BP / cardiometabolic value at that visit
-#   model     = lm(y ~ x + Age + Sex + EthnicityTot), adjusted
+#   model     = lm(y ~ x + Age + Sex), adjusted
 #               (glm, family = binomial, for the binary outcomes)
 #
 # Gene -> class map: reused from gene_class_map in
@@ -26,12 +26,23 @@
 # differently in HELIUS's short-read gene-count profile: otsA_otsB_fused (a
 # fused ORF call not present in the assembly panel — mapped to Trehalose)
 # and galE (excluded there as core housekeeping, but grouped here with mazG
-# under "General stress", matching the galE_murB_mazG system name used in
-# 7_saltgenes_systems_helius.R).
+# under "General stress").
+#
+# WHAT THE OMNIPRESENCE FILTER DOES TO THESE CLASSES. The map is unchanged, but
+# profile_gene_gate() now drops the families most bins carry
+# (scripts/omnipresent_genes.R), so classes_present comes out smaller: General
+# stress (cspA, mazG, galE) and Mechanosensitive channels (mscL, mscS) lose
+# every member and no longer appear as rows. Potassium transport reduces to
+# kdpA alone, whose phenotype correlation is NEGATIVE (-0.30 in
+# data/refdb_v9_family_ranking.tsv) where the other potassium families are
+# positive, so that row now reads as high kdpA load, which tracks LOWER
+# reference salt tolerance. Do not read it as the class-level potassium signal
+# the full panel gave.
 #
 # Outcomes: SBP, DBP, MAP, BMI, WHR, HbA1c, TC, HDL, LDL, Trig (continuous);
 # HT_BPMed, MetSyn, DM (binary). CVD excluded — too few cases (same as 1a/1b).
-# FDR is applied once per outcome per timepoint, across classes tested.
+# FDR is applied once per outcome PANEL per timepoint, across every class and
+# every outcome in that panel. See scripts/outcome_panels.R.
 
 library(tidyverse)
 library(ggthemes)
@@ -41,6 +52,9 @@ library(ggsci)
 # See scripts/profile_detectors.R for the gate and why it is on
 # attribution, not on per-read precision.
 source("scripts/profile_detectors.R")
+
+# Outcome panels, their labels and the per-panel FDR.
+source("scripts/outcome_panels.R")
 
 # ── Theme ──────────────────────────────────────────────────────────────────────
 theme_Publication <- function(base_size = 14, base_family = "sans") {
@@ -71,7 +85,8 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-dir.create("results/1_helius/saltgenes_class_helius", recursive = TRUE, showWarnings = FALSE)
+out_dir <- cohort_out("results/1_helius/2_profiling/saltgenes_class_helius")
+dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 # ── Gene -> functional class map ────────────────────────────────────────────────
 gene_class_map <- tribble(
@@ -145,6 +160,13 @@ binary_set <- c("HT_BPMed", "MetSyn", "DM")
 # gene_class_map above).
 exclude_genes <- c("opuAC", "opuCC", "betA", "otsA_otsB_fused")
 
+# In the nodm cohort the reported outcomes are the BP panel only: DM has no
+# cases there, and HbA1c among people selected for not being diabetic is a
+# restricted-range variable whose coefficient does not mean what the
+# full-cohort one means. See scripts/helius_cohort.R.
+outcome_display <- cohort_keep_outcomes(outcome_display)
+binary_set      <- cohort_keep_outcomes(binary_set)
+
 # Antihypertensive medication suppresses measured BP, so people on it are
 # excluded from the continuous BP outcomes specifically — not from HT_BPMed,
 # whose "Yes" case is meant to include people who are being treated for it.
@@ -155,15 +177,15 @@ fit_class_model <- function(df, class_col, outcome, binary) {
     p_col <- if (binary) "Pr(>|z|)" else "Pr(>|t|)"
     df$y  <- df[[outcome]]
     df$x  <- df[[class_col]]
-    df    <- df %>% filter(!is.na(y), !is.na(x), !is.na(Age), !is.na(Sex), !is.na(EthnicityTot))
+    df    <- df %>% filter(!is.na(y), !is.na(x), !is.na(Age), !is.na(Sex))
     if (outcome %in% bp_outcomes) df <- df %>% filter(AntiHT == "No")
     if (nrow(df) < 20) return(NULL)
 
     fit <- tryCatch(
         if (binary) {
-            glm(y ~ x + Age + Sex + EthnicityTot, data = df, family = binomial)
+            glm(y ~ x + Age + Sex, data = df, family = binomial)
         } else {
-            lm(y ~ x + Age + Sex + EthnicityTot, data = df)
+            lm(y ~ x + Age + Sex, data = df)
         },
         error = function(e) NULL
     )
@@ -196,7 +218,7 @@ fit_class_model <- function(df, class_col, outcome, binary) {
 # ══════════════════════════════════════════════════════════════════════════════
 
 process_timepoint <- function(tp_filter, tp_label) {
-    clin <- readRDS("data/HELIUS/clinicaldata_long.RDS") %>% filter(timepoint == tp_filter)
+    clin <- helius_clinical() %>% filter(timepoint == tp_filter)
 
     genes_wide <- read_profile_counts("HELIUS", long = FALSE)
 
@@ -254,32 +276,39 @@ process_timepoint <- function(tp_filter, tp_label) {
         r %>% mutate(class = cl)
     }))
 
+    # The FDR family is the outcome panel, so correction waits until both
+    # visits have been fitted — see scripts/outcome_panels.R.
     res <- res %>%
-        group_by(outcome) %>%
-        mutate(qval = p.adjust(pval, method = "fdr"),
-               sig  = case_when(pval < 0.001 ~ "***", pval < 0.01 ~ "**",
-                                 pval < 0.05 ~ "*", TRUE ~ "")) %>%
-        ungroup() %>%
         mutate(timepoint = tp_label) %>%
         arrange(outcome, pval)
-
-    write.csv2(res, sprintf("results/1_helius/saltgenes_class_helius/lm_%s.csv", tp_label), row.names = FALSE)
     res
 }
 
 res <- bind_rows(
     process_timepoint("baseline", "baseline"),
     process_timepoint("follow-up", "follow-up")
-)
+) %>%
+    add_outcome_panel() %>%
+    panel_fdr(within = "timepoint") %>%
+    arrange(panel, timepoint, pval)
 
-write.csv2(res, "results/1_helius/saltgenes_class_helius/lm_all_results.csv", row.names = FALSE)
+cat("\n=== FDR within each outcome panel, per visit ===\n")
+report_panel_fdr(res, within = "timepoint")
+
+write.csv2(res, file.path(out_dir, "lm_all_results.csv"), row.names = FALSE)
 cat(sprintf("\nSaved lm_all_results.csv — %d rows total\n", nrow(res)))
+
+for (tp in unique(res$timepoint)) {
+    write.csv2(res %>% filter(timepoint == tp),
+               sprintf(file.path(out_dir, "lm_%s.csv"), tp),
+               row.names = FALSE)
+}
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 2 — HEATMAP
 # ══════════════════════════════════════════════════════════════════════════════
 # Rows kept in a fixed, biologically grouped order (synthesis/transport pairs
-# adjacent) rather than clustered — only ~10 classes, so a dendrogram adds
+# adjacent) and not clustered — only ~10 classes, so a dendrogram adds
 # little and a fixed order is easier to read against the gene_class_map
 # comment above.
 
@@ -291,35 +320,49 @@ signed_logp_cap <- 8
 
 res <- res %>%
     mutate(
-        outcome     = factor(outcome, levels = names(outcome_display)),
         timepoint   = factor(timepoint, levels = c("baseline", "follow-up")),
         class       = factor(class, levels = rev(class_order)),
         signed_logp = pmax(pmin(sign(estimate) * -log10(pval), signed_logp_cap), -signed_logp_cap)
     )
 
-lim <- max(abs(res$signed_logp), na.rm = TRUE)
+build_heatmap <- function(res_panel, panel) {
+    if (nrow(res_panel) == 0) {
+        cat(sprintf("  %s: no cells, skipped\n", panel))
+        return(invisible(NULL))
+    }
+    res_panel <- res_panel %>% mutate(outcome = fct_drop(outcome))
+    lim   <- max(abs(res_panel$signed_logp), na.rm = TRUE)
+    n_out <- n_distinct(res_panel$outcome)
 
-p <- ggplot(res, aes(x = outcome, y = class, fill = signed_logp)) +
-    geom_tile(colour = "white") +
-    geom_text(aes(label = sig), size = 3, vjust = 0.75, na.rm = TRUE) +
-    scale_fill_gradientn(
-        colours = c("#2166AC", "#F7F7F7", "#B2182B"), limits = c(-lim, lim),
-        na.value = "grey95", name = "sign(β) × -log10(p)"
-    ) +
-    scale_x_discrete(labels = outcome_display) +
-    facet_grid(~ timepoint) +
-    labs(x = "", y = "",
-         title = "Osmoadaptation gene classes vs outcomes — HELIUS (adjusted)",
-         subtitle = "* p<0.05   ** p<0.01   *** p<0.001") +
-    theme_Publication() +
-    theme(
-        axis.text.x = element_text(angle = 45, hjust = 1),
-        panel.grid  = element_blank(),
-        legend.key.width = unit(1.2, "cm")
-    )
+    p <- ggplot(res_panel, aes(x = outcome, y = class, fill = signed_logp)) +
+        geom_tile(colour = "white") +
+        panel_sig_layers(5.4) +
+        scale_fill_gradientn(
+            colours = c("#2166AC", "#F7F7F7", "#B2182B"), limits = c(-lim, lim),
+            na.value = "grey95", name = "sign(β) × -log10(p)"
+        ) +
+        scale_x_discrete(labels = panel_outcome_labels(panel)) +
+        facet_grid(~ timepoint) +
+        labs(x = "", y = "",
+             title = sprintf("Osmoadaptation gene classes vs %s — HELIUS (adjusted)",
+                             outcome_panel_label(panel)),
+             subtitle = panel_fdr_legend(panel, nrow(res_panel) / 2)) +
+        theme_Publication() +
+        theme(
+            axis.text.x = element_text(angle = 45, hjust = 1),
+            panel.grid  = element_blank(),
+            legend.key.width = unit(1.2, "cm")
+        )
 
-ggsave("results/1_helius/saltgenes_class_helius/heatmap_saltgenes_class_outcomes.pdf", p,
-       width = 11, height = 0.35 * length(class_order) + 3, limitsize = FALSE, device = cairo_pdf)
+    filename <- sprintf(file.path(out_dir, "heatmap_saltgenes_class_%s.pdf"),
+                        outcome_panel_slug(panel))
+    ggsave(filename, p,
+           width = max(5.5, 1.3 * n_out * 2 + 2.8),
+           height = 0.35 * length(class_order) + 3.4,
+           limitsize = FALSE, device = cairo_pdf)
+    cat(sprintf("Saved: %s\n", filename))
+    invisible(p)
+}
 
-cat("Saved: results/1_helius/saltgenes_class_helius/heatmap_saltgenes_class_outcomes.pdf\n")
-message("\nDone. Results written to results/1_helius/saltgenes_class_helius/")
+for (pn in outcome_panel_levels) build_heatmap(res %>% filter(panel == pn), pn)
+message(sprintf("\nDone. Results written to %s/", out_dir))

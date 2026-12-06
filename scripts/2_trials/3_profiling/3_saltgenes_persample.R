@@ -151,7 +151,7 @@ cat("Dropped: ", paste(setdiff(gene_cols_all, gene_keep), collapse = ", "), "\n"
 
 # ── log10-transform ─────────────────────────────────────────────────────────
 # Per-gene pseudocount: half that gene's own smallest observed non-zero
-# RPKM, rather than one constant shared across genes of very different
+# RPKM, instead of one constant shared across genes of very different
 # typical abundance.
 gene_mat <- as.matrix(mat[meta$sample_id, gene_keep])
 log_pseudo <- apply(gene_mat, 2, function(x) {

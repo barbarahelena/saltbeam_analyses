@@ -1,24 +1,29 @@
 # Baseline gene abundance vs change in outcomes — summary heatmap, HELIUS
 # Barbara Verhaar, bjh.verhaar@gmail.com
 #
-# Question: across the 10 continuous outcomes, which osmoadaptation genes'
-# baseline abundance is associated with more/less favourable change by
-# follow-up — a single overview of
-# 3_saltgenes_outcome_change_helius.R's per-gene results, mirroring 1c's
-# heatmap for the cross-sectional results.
+# Question: within each outcome construct, which osmoadaptation genes' baseline
+# abundance is associated with more or less favourable change by follow-up — an
+# overview of 3_saltgenes_outcome_change_helius.R's per-gene results, mirroring
+# 1c's panels for the cross-sectional results.
+#
+# ONE HEATMAP PER OUTCOME PANEL — BP, glucose, lipids, adiposity — with FDR
+# charged across every gene and every outcome inside the panel. See
+# scripts/outcome_panels.R. All 13 outcomes appear, the three binary ones
+# included, so each panel shows every test its own correction paid for.
 #
 # Design: reads the already-fitted per-gene results
-# (results/1_helius/saltgenes_helius_change/lm_all_results.csv) rather
-# than refitting models — this script is a summary view of 3, not a new
-# analysis. One row per gene x outcome —
+# (results/1_helius/2_profiling/saltgenes_helius_change/lm_all_results.csv) and does not
+# refit anything. One row per gene x outcome —
 #   cell colour = sign(beta) * -log10(p)  (direction + strength — the
 #                 ANCOVA coefficient on baseline gene abundance; positive
 #                 means higher baseline abundance precedes a larger
 #                 follow-up value than expected from the baseline value
 #                 alone)
-#   cell label  = significance stars from 3 (p<0.05 / 0.01 / 0.001)
+#   cell label  = stars from the panel-wise q in 3: * q<0.05, ** q<0.01,
+#                 *** q<0.001, and a middle dot where the cell reached
+#                 nominal p<0.05 and did not survive the correction
 # Genes are ordered by hierarchical clustering of their association profile
-# across outcomes, same convention as 1c.
+# within the panel, same convention as 1c.
 #
 # No baseline/follow-up facet here — unlike 1c, this is a single
 # prospective model per gene x outcome, not two cross-sectional snapshots.
@@ -34,6 +39,13 @@
 library(tidyverse)
 library(ggthemes)
 library(ggsci)
+
+# Outcome panels, their labels and the per-panel FDR legend.
+source("scripts/outcome_panels.R")
+
+# Cohort switch (SALTBEAM_HELIUS_COHORT): this script reads and writes the
+# active cohort's result directories.
+source("scripts/helius_cohort.R")
 
 # ── Theme ──────────────────────────────────────────────────────────────────────
 theme_Publication <- function(base_size = 14, base_family = "sans") {
@@ -64,29 +76,26 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-dir.create("results/1_helius/saltgenes_helius_change", recursive = TRUE, showWarnings = FALSE)
+out_dir <- cohort_out("results/1_helius/2_profiling/saltgenes_helius_change")
+dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 1 — LOAD RESULTS
 # ══════════════════════════════════════════════════════════════════════════════
 
-outcome_labels <- c(
-    SBP = "SBP", DBP = "DBP", MAP = "MAP", BMI = "BMI", WHR = "WHR",
-    HbA1c = "HbA1c", TC = "Total chol.", HDL = "HDL", LDL = "LDL", Trig = "Triglycerides"
-)
-
 # Excluded from the heatmap: opuAC, opuCC, betA are each carried by
 # essentially one bacterial phylum in this cohort, so their signal reflects
-# that phylum's presence/abundance rather than a broadly-shared
+# that phylum's presence/abundance and not a broadly-shared
 # osmoadaptation response; otsA_otsB_fused is a fused ORF call that
 # overlaps otsB (both pass the detection filter separately), which raises
 # more annotation questions than it answers. The underlying 3 model fits
 # and CSVs are untouched — this filter only affects what's plotted here.
 exclude_genes <- c("opuAC", "opuCC", "betA", "otsA_otsB_fused")
 
-res <- read.csv2("results/1_helius/saltgenes_helius_change/lm_all_results.csv", stringsAsFactors = FALSE) %>%
+res <- read.csv2(file.path(out_dir, "lm_all_results.csv"), stringsAsFactors = FALSE) %>%
     as_tibble() %>%
-    filter(outcome %in% names(outcome_labels), !gene %in% exclude_genes)
+    filter(!gene %in% exclude_genes) %>%
+    add_outcome_panel()
 
 # Cap at 8 (p ~ 1e-8): pval is stored rounded to 5 decimals in 3_..., so a
 # very strong association could in principle round to exactly 0 and give
@@ -95,51 +104,70 @@ res <- read.csv2("results/1_helius/saltgenes_helius_change/lm_all_results.csv", 
 signed_logp_cap <- 8
 
 res <- res %>%
-    mutate(
-        outcome     = factor(outcome, levels = names(outcome_labels)),
-        signed_logp = pmax(pmin(sign(estimate) * -log10(pval), signed_logp_cap), -signed_logp_cap)
-    )
+    mutate(signed_logp = pmax(pmin(sign(estimate) * -log10(pval), signed_logp_cap),
+                              -signed_logp_cap))
 
 cat(sprintf("Loaded %d gene x outcome results (%d genes, %d outcomes)\n",
             nrow(res), n_distinct(res$gene), n_distinct(res$outcome)))
 
-# ── Order genes by hierarchical clustering of their association profile ───────
-prof_mat <- res %>%
-    select(gene, outcome, signed_logp) %>%
-    pivot_wider(names_from = outcome, values_from = signed_logp) %>%
-    column_to_rownames("gene") %>%
-    as.matrix()
-prof_mat[is.na(prof_mat)] <- 0
-gene_order <- rownames(prof_mat)[hclust(dist(prof_mat), method = "average")$order]
-
-res <- res %>% mutate(gene = factor(gene, levels = gene_order))
+cat("\n=== Cells per panel, and how many survive the panel FDR from script 3 ===\n")
+print(as.data.frame(res %>%
+    group_by(panel) %>%
+    summarise(cells = n(),
+              nominal = sum(pval < 0.05, na.rm = TRUE),
+              q05 = sum(qval < 0.05, na.rm = TRUE), .groups = "drop")),
+    row.names = FALSE)
 
 # ══════════════════════════════════════════════════════════════════════════════
-# SECTION 2 — HEATMAP
+# SECTION 2 — ONE HEATMAP PER OUTCOME PANEL
 # ══════════════════════════════════════════════════════════════════════════════
 
-lim <- max(abs(res$signed_logp), na.rm = TRUE)
+build_heatmap <- function(res_panel, panel) {
+    if (nrow(res_panel) == 0) {
+        cat(sprintf("  %s: no cells, skipped\n", panel))
+        return(invisible(NULL))
+    }
+    prof_mat <- res_panel %>%
+        select(gene, outcome, signed_logp) %>%
+        pivot_wider(names_from = outcome, values_from = signed_logp) %>%
+        column_to_rownames("gene") %>%
+        as.matrix()
+    prof_mat[is.na(prof_mat)] <- 0
+    gene_order <- rownames(prof_mat)[hclust(dist(prof_mat), method = "average")$order]
 
-p <- ggplot(res, aes(x = outcome, y = gene, fill = signed_logp)) +
-    geom_tile(colour = "white") +
-    geom_text(aes(label = sig), size = 2.8, vjust = 0.75, na.rm = TRUE) +
-    scale_fill_gradientn(
-        colours = c("#2166AC", "#F7F7F7", "#B2182B"), limits = c(-lim, lim),
-        na.value = "grey95", name = "sign(β) × -log10(p)"
-    ) +
-    scale_x_discrete(labels = outcome_labels) +
-    labs(x = "", y = "",
-         title = "Baseline gene abundance vs change in outcomes — HELIUS",
-         subtitle = "* p<0.05   ** p<0.01   *** p<0.001") +
-    theme_Publication() +
-    theme(
-        axis.text.x = element_text(angle = 45, hjust = 1),
-        panel.grid  = element_blank(),
-        legend.key.width = unit(1.2, "cm")
-    )
+    res_panel <- res_panel %>%
+        mutate(gene = factor(gene, levels = gene_order), outcome = fct_drop(outcome))
+    lim   <- max(abs(res_panel$signed_logp), na.rm = TRUE)
+    n_out <- n_distinct(res_panel$outcome)
 
-ggsave("results/1_helius/saltgenes_helius_change/heatmap_saltgenes_outcome_change.pdf", p,
-       width = 7.5, height = 0.3 * length(gene_order) + 3, limitsize = FALSE, device = cairo_pdf)
+    p <- ggplot(res_panel, aes(x = outcome, y = gene, fill = signed_logp)) +
+        geom_tile(colour = "white") +
+        panel_sig_layers(4.6) +
+        scale_fill_gradientn(
+            colours = c("#2166AC", "#F7F7F7", "#B2182B"), limits = c(-lim, lim),
+            na.value = "grey95", name = "sign(β) × -log10(p)"
+        ) +
+        scale_x_discrete(labels = panel_outcome_labels(panel)) +
+        labs(x = "", y = "",
+             title = sprintf("Baseline gene abundance vs change in %s — HELIUS",
+                             outcome_panel_label(panel)),
+             subtitle = panel_fdr_legend(panel, nrow(res_panel))) +
+        theme_Publication() +
+        theme(
+            axis.text.x = element_text(angle = 45, hjust = 1),
+            panel.grid  = element_blank(),
+            legend.key.width = unit(1.2, "cm")
+        )
 
-cat("Saved: results/1_helius/saltgenes_helius_change/heatmap_saltgenes_outcome_change.pdf\n")
-message("\nDone. Results written to results/1_helius/saltgenes_helius_change/")
+    filename <- sprintf(file.path(out_dir, "heatmap_saltgenes_change_%s.pdf"),
+                        outcome_panel_slug(panel))
+    ggsave(filename, p,
+           width = max(5.5, 1.5 * n_out + 3.4),
+           height = 0.3 * length(gene_order) + 3.4,
+           limitsize = FALSE, device = cairo_pdf)
+    cat(sprintf("Saved: %s\n", filename))
+    invisible(p)
+}
+
+for (pn in outcome_panel_levels) build_heatmap(res %>% filter(panel == pn), pn)
+message(sprintf("\nDone. Results written to %s/", out_dir))

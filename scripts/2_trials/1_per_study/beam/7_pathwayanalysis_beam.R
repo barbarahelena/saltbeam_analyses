@@ -119,7 +119,7 @@ cat(sprintf("\nPathways after prevalence filter (OR across visits): %d / %d\n",
 
 # ── Log-transform ──────────────────────────────────────────────────────────────
 # log2(CPM + pseudocount), per pathway: half that pathway's own smallest
-# observed non-zero CPM value, rather than one constant (e.g. 1) shared
+# observed non-zero CPM value, instead of one constant (e.g. 1) shared
 # across pathways of very different typical abundance.
 pathway_pseudo <- vapply(pathways_keep, function(pw) {
     nz <- df_all[[pw]][df_all[[pw]] > 0]

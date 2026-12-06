@@ -16,7 +16,7 @@
 
 library(tidyverse)
 
-out_dir <- "results/1_helius/saltgenes_assembly_helius"
+out_dir <- "results/1_helius/1_annotation/saltgenes_assembly_helius"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 # GTDB appends suffixes to genus names where it splits a genus (Blautia_A), and

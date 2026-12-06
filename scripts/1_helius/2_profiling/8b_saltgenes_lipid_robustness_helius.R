@@ -10,14 +10,16 @@
 #
 # Section 1: Outcome correlation structure — how many lipid axes are there
 # Section 2: Gene correlation structure, PCA, effective number of tests
-# Section 3: Negative control (galE, housekeeping, same normalisation)
+# Section 3: Control exposure — community genome size, not a gene
 # Section 4: Mutual adjustment among the lipid-associated genes
-# Section 5: Confounders — statins, GGT, alcohol
+# Section 5: Treatment handling; confounders — GGT, alcohol
 # Section 6: Taxonomic axis — Enterobacteriaceae / Pseudomonadota as exposure
 #
 # Caveats on what is available: the osmo refdb carries no non-stress genes, so
-# galE is the only negative control (murB is absent from the profile matrix).
-# Statins are recorded at baseline only and GGT at follow-up only. There is no
+# No gene is a control: see Section 3.
+# Lipid models exclude anyone on lipid-lowering drugs (LLD) at either visit, as
+# in script 8; Section 5 sets that against adjusting for LLD at both visits.
+# GGT is recorded at follow-up only. There is no
 # CRP, ALT/AST or ApoB, so inflammation and non-HDL cannot be tested here.
 
 library(tidyverse)
@@ -28,6 +30,7 @@ library(ggsci)
 # See scripts/profile_detectors.R for the gate and why it is on
 # attribution, not on per-read precision.
 source("scripts/profile_detectors.R")
+source("scripts/genome_size_controls.R")
 
 # ── Theme ──────────────────────────────────────────────────────────────────────
 theme_Publication <- function(base_size = 14, base_family = "sans") {
@@ -58,12 +61,12 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-out_dir <- "results/1_helius/saltgenes_helius_lipid_robustness"
+out_dir <- "results/1_helius/2_profiling/saltgenes_helius_lipid_robustness"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 min_genes_detected <- 10
 detect_thr         <- 0.10
-covars             <- c("Age", "Sex", "EthnicityTot")
+covars             <- c("Age", "Sex")
 
 # ── Cohort and panel, identical construction to script 8 ──────────────────────
 clin <- readRDS("data/HELIUS/clinicaldata_long.RDS") %>%
@@ -74,7 +77,16 @@ genes_wide <- read_profile_counts("HELIUS", long = FALSE)
 
 genes_in_matrix <- setdiff(names(genes_wide), "sampleID")
 gene_cols_all   <- profile_gene_gate(genes_in_matrix)
-genes_wide      <- genes_wide %>% select(all_of(c("sampleID", gene_cols_all)))
+
+# Section 3's control is galE, which the omnipresence filter removes from the
+# panel. Carry it alongside as a control column only: it is normalised the same
+# way but never enters gene_keep, so it stays out of the PCA, the effective
+# number of tests and the mutual-adjustment model.
+neg_cols <- intersect(omnipresent_negative_controls, genes_in_matrix)
+cat(sprintf("Negative-control columns carried outside the panel: %s\n",
+            if (length(neg_cols)) paste(neg_cols, collapse = ", ") else "NONE"))
+
+genes_wide <- genes_wide %>% select(all_of(c("sampleID", gene_cols_all, neg_cols)))
 
 df <- clin %>% inner_join(genes_wide, by = "sampleID")
 gm <- as.matrix(df[gene_cols_all]); gm[is.na(gm)] <- 0
@@ -88,26 +100,36 @@ df <- df %>% filter(ID %in% paired_ids)
 gene_prev <- colSums(as.matrix(df[gene_cols_all]) > 0, na.rm = TRUE) / nrow(df)
 gene_keep <- names(gene_prev)[gene_prev >= detect_thr]
 
-gmat <- as.matrix(df[gene_keep]); gmat[is.na(gmat)] <- 0
+# Panel genes plus the carried controls, so both get the same pseudocount and
+# log transform. gene_keep alone defines the panel downstream.
+log_cols <- c(gene_keep, neg_cols)
+gmat <- as.matrix(df[log_cols]); gmat[is.na(gmat)] <- 0
 ps <- apply(gmat, 2, function(x) { nz <- x[x > 0]; if (length(nz)) min(nz) / 2 else NA_real_ })
 ps[is.na(ps)] <- min(ps, na.rm = TRUE)
-lg <- log10(sweep(gmat, 2, ps, "+")); colnames(lg) <- paste0("log_", gene_keep)
+lg <- log10(sweep(gmat, 2, ps, "+")); colnames(lg) <- paste0("log_", log_cols)
 df <- bind_cols(df, as_tibble(lg))
 
 cat(sprintf("Paired participants: %d | genes: %d\n", n_distinct(df$ID), length(gene_keep)))
 
 lipids <- c("TC", "LDL", "HDL", "Trig")
-extra  <- c("Statins", "GGT", "Alcohol", "AlcCons")
 
 base_w <- df %>% filter(timepoint == "baseline") %>%
-    select(ID, all_of(covars), all_of(lipids), Statins, Alcohol, AlcCons, starts_with("log_")) %>%
+    select(ID, all_of(covars), all_of(lipids), LLD, Alcohol, AlcCons, starts_with("log_")) %>%
     rename_with(~ paste0("b_", .), -ID)
 fup_w <- df %>% filter(timepoint == "follow-up") %>%
-    select(ID, all_of(lipids), GGT, Alcohol, AlcCons, starts_with("log_")) %>%
+    select(ID, all_of(lipids), LLD, GGT, Alcohol, AlcCons, starts_with("log_")) %>%
     rename_with(~ paste0("f_", .), -ID)
-wide <- base_w %>% inner_join(fup_w, by = "ID")
+wide_all <- base_w %>% inner_join(fup_w, by = "ID")
 
-for (g in gene_keep) wide[[paste0("d_", g)]] <- wide[[paste0("f_log_", g)]] - wide[[paste0("b_log_", g)]]
+for (g in log_cols) wide_all[[paste0("d_", g)]] <- wide_all[[paste0("f_log_", g)]] - wide_all[[paste0("b_log_", g)]]
+
+# Starting a lipid-lowering drug between visits lowers LDL by about 1.5 mmol/L,
+# so every section works on the participants untreated at both visits.
+# wide_all is kept for Section 5's comparison of the two treatment handlings.
+wide <- wide_all %>% filter(b_LLD == "No", f_LLD == "No")
+cat(sprintf("Off lipid-lowering drugs at both visits: %d of %d paired participants\n",
+            nrow(wide), nrow(wide_all)))
+print(table(baseline = wide_all$b_LLD, follow_up = wide_all$f_LLD))
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 1: OUTCOME CORRELATION STRUCTURE
@@ -143,7 +165,7 @@ dmat <- wide %>% select(all_of(paste0("d_", gene_keep))) %>% drop_na() %>% as.ma
 colnames(dmat) <- gene_keep
 
 # the genes nominally associated with TC or LDL in script 8
-res8 <- read.csv2("results/1_helius/saltgenes_helius_genechange/lm_all_results.csv",
+res8 <- read.csv2("results/1_helius/2_profiling/saltgenes_helius_genechange/lm_all_results.csv",
                   stringsAsFactors = FALSE) %>%
     mutate(pval = as.numeric(as.character(pval)))
 lipid_genes <- res8 %>% filter(outcome %in% c("TC", "LDL"), pval < 0.05) %>%
@@ -164,8 +186,10 @@ cat("\n=== Correlation among those genes' change scores ===\n")
 print(round(cor(dmat[, lipid_genes, drop = FALSE]), 3))
 write.csv2(round(cor(dmat), 4), file.path(out_dir, "gene_change_correlations.csv"))
 
-cat(sprintf("\nMean |r| among the lipid-associated genes: %.3f\n",
-            mean(abs(cor(dmat[, lipid_genes])[upper.tri(cor(dmat[, lipid_genes]))]))))
+lg_cor <- cor(dmat[, lipid_genes, drop = FALSE])
+cat(sprintf("\nMean |r| among the lipid-associated genes: %s\n",
+            if (length(lipid_genes) > 1) sprintf("%.3f", mean(abs(lg_cor[upper.tri(lg_cor)])))
+            else "n/a (one gene)"))
 cat(sprintf("Mean |r| across the whole panel:           %.3f\n",
             mean(abs(cor(dmat)[upper.tri(cor(dmat))]))))
 
@@ -174,7 +198,7 @@ vexp <- pca$sdev^2 / sum(pca$sdev^2)
 cat(sprintf("\nPanel PCA: PC1 %.1f%% of variance, PC1-3 %.1f%%\n",
             100 * vexp[1], 100 * sum(vexp[1:3])))
 cat(sprintf("Panel: %d genes, effective independent tests = %.2f\n", ncol(dmat), meff(dmat)))
-cat(sprintf("Lipid-associated six: effective independent tests = %.2f\n",
+if (length(lipid_genes) > 1) cat(sprintf("Lipid-associated genes: effective independent tests = %.2f\n",
             meff(dmat[, lipid_genes, drop = FALSE])))
 
 pc_load <- tibble(gene = colnames(dmat), PC1 = pca$rotation[, 1], PC2 = pca$rotation[, 2]) %>%
@@ -193,8 +217,8 @@ pc_df <- wide %>% drop_na(all_of(paste0("d_", gene_keep))) %>%
     mutate(PC1 = pca$x[, 1], PC2 = pca$x[, 2])
 pc_res <- map_dfr(lipids, function(oc) {
     d <- pc_df %>% transmute(y = .data[[paste0("f_", oc)]], y_base = .data[[paste0("b_", oc)]],
-                             PC1, PC2, Age = b_Age, Sex = b_Sex, EthnicityTot = b_EthnicityTot) %>% drop_na()
-    fit <- lm(y ~ PC1 + y_base + Age + Sex + EthnicityTot, data = d)
+                             PC1, PC2, Age = b_Age, Sex = b_Sex) %>% drop_na()
+    fit <- lm(y ~ PC1 + y_base + Age + Sex, data = d)
     ct <- summary(fit)$coefficients["PC1", ]
     tibble(outcome = oc, n = nrow(d), estimate = ct[["Estimate"]], se = ct[["Std. Error"]],
            pval = ct[["Pr(>|t|)"]])
@@ -206,18 +230,45 @@ cat("\n=== Panel PC1 vs lipid change ===\n"); print(as.data.frame(pc_res), row.n
 # SECTION 3: NEGATIVE CONTROL
 # ══════════════════════════════════════════════════════════════════════════════
 
-neg_controls <- intersect(c("galE", "murB"), gene_keep)
-cat(sprintf("\nNegative-control genes available in the panel: %s\n",
-            if (length(neg_controls)) paste(neg_controls, collapse = ", ") else "NONE"))
+# NO GENE IS THE CONTROL HERE ANY MORE. galE and murB held this role on the
+# reading that they are housekeeping; they are in the panel because the
+# galE/murB/mazG combination is reported to induce osmoadaptation. The control
+# is community average genome size: a shift toward larger genomes dilutes every
+# family's RPM at once, which is exactly the artefact a control has to catch.
+ags_w <- community_genome_size(quiet = TRUE) %>% select(sampleID, log_ags)
+ags_wide <- df %>% select(ID, sampleID, timepoint) %>%
+    inner_join(ags_w, by = "sampleID") %>%
+    select(ID, timepoint, log_ags) %>%
+    pivot_wider(names_from = timepoint, values_from = log_ags, names_prefix = "ags_")
+
+wide <- wide %>% inner_join(ags_wide, by = "ID") %>%
+    mutate(d_ags = `ags_follow-up` - ags_baseline, b_log_ags = ags_baseline)
+
+neg_res <- map_dfr(lipids, function(oc) {
+    d <- wide %>% transmute(x = d_ags, x_base = b_log_ags,
+                            y = .data[[paste0("f_", oc)]],
+                            y_base = .data[[paste0("b_", oc)]],
+                            Age = b_Age, Sex = b_Sex) %>% drop_na()
+    fit <- lm(y ~ x + x_base + y_base + Age + Sex, data = d)
+    ct <- summary(fit)$coefficients["x", ]
+    tibble(control = "community genome size", outcome = oc, n = nrow(d),
+           estimate = ct[[1]], se = ct[[2]], pval = ct[[4]])
+})
+write.csv2(neg_res, file.path(out_dir, "genome_size_control.csv"), row.names = FALSE)
+cat("\n=== Community genome size change as the control exposure ===\n")
+print(as.data.frame(neg_res), row.names = FALSE, digits = 3)
+
+neg_controls <- character(0)
 
 fit_one <- function(w, gene, outcome, extra_rhs = "") {
     d <- w %>% transmute(x = .data[[paste0("d_", gene)]], x_base = .data[[paste0("b_log_", gene)]],
                          y = .data[[paste0("f_", outcome)]], y_base = .data[[paste0("b_", outcome)]],
-                         Age = b_Age, Sex = b_Sex, EthnicityTot = b_EthnicityTot,
-                         Statins = b_Statins, GGT = f_GGT, Alcohol = b_Alcohol, AlcCons = b_AlcCons) %>%
-        drop_na(x, x_base, y, y_base, Age, Sex, EthnicityTot)
-    rhs <- paste0("x + x_base + y_base + Age + Sex + EthnicityTot", extra_rhs)
-    if (grepl("Statins", extra_rhs)) d <- d %>% drop_na(Statins)
+                         Age = b_Age, Sex = b_Sex,
+                         LLD_b = b_LLD, LLD_f = f_LLD,
+                         GGT = f_GGT, Alcohol = b_Alcohol, AlcCons = b_AlcCons) %>%
+        drop_na(x, x_base, y, y_base, Age, Sex)
+    rhs <- paste0("x + x_base + y_base + Age + Sex", extra_rhs)
+    if (grepl("LLD", extra_rhs))     d <- d %>% drop_na(LLD_b, LLD_f)
     if (grepl("GGT", extra_rhs))     d <- d %>% drop_na(GGT)
     if (grepl("Alcohol|AlcCons", extra_rhs)) d <- d %>% drop_na(Alcohol, AlcCons)
     if (nrow(d) < 20) return(NULL)
@@ -228,9 +279,6 @@ fit_one <- function(w, gene, outcome, extra_rhs = "") {
            se = ct[["Std. Error"]], pval = ct[["Pr(>|t|)"]])
 }
 
-neg_res <- map_dfr(neg_controls, function(g) map_dfr(lipids, function(o) fit_one(wide, g, o)))
-write.csv2(neg_res, file.path(out_dir, "negative_control_genes.csv"), row.names = FALSE)
-cat("=== Negative control vs lipid change ===\n"); print(as.data.frame(neg_res), row.names = FALSE, digits = 3)
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 4: MUTUAL ADJUSTMENT
@@ -241,9 +289,9 @@ mutual <- map_dfr(c("TC", "LDL"), function(oc) {
         transmute(across(all_of(paste0("d_", lipid_genes))),
                   across(all_of(paste0("b_log_", lipid_genes))),
                   y = .data[[paste0("f_", oc)]], y_base = .data[[paste0("b_", oc)]],
-                  Age = b_Age, Sex = b_Sex, EthnicityTot = b_EthnicityTot) %>% drop_na()
+                  Age = b_Age, Sex = b_Sex) %>% drop_na()
     rhs <- paste(c(paste0("d_", lipid_genes), paste0("b_log_", lipid_genes),
-                   "y_base", "Age", "Sex", "EthnicityTot"), collapse = " + ")
+                   "y_base", "Age", "Sex"), collapse = " + ")
     fit <- lm(as.formula(paste("y ~", rhs)), data = d)
     ct  <- summary(fit)$coefficients
     map_dfr(lipid_genes, function(g) {
@@ -261,22 +309,32 @@ print(as.data.frame(mutual %>% arrange(outcome, pval)), row.names = FALSE, digit
 # SECTION 5: CONFOUNDERS
 # ══════════════════════════════════════════════════════════════════════════════
 
-conf_specs <- list(
-    `base model`      = "",
-    `+ statins (base)`= " + Statins",
-    `+ GGT (fup)`     = " + GGT",
-    `+ alcohol`       = " + Alcohol + AlcCons",
-    `+ all three`     = " + Statins + GGT + Alcohol + AlcCons"
+# Treatment handling: the exclusion every other section uses, set against
+# keeping everyone with LLD at both visits as covariates (which encodes starting
+# and stopping), and against ignoring treatment, which is what this section
+# used to fit.
+treat_specs <- list(
+    `LLD at either visit excluded` = list(w = wide,     rhs = ""),
+    `all, + LLD both visits`       = list(w = wide_all, rhs = " + LLD_b + LLD_f"),
+    `all, treatment ignored`       = list(w = wide_all, rhs = "")
 )
-conf_res <- map_dfr(names(conf_specs), function(lab)
+# The confounders are fitted on the untreated, like everything else.
+conf_specs <- list(
+    `+ GGT (fup)`  = " + GGT",
+    `+ alcohol`    = " + Alcohol + AlcCons",
+    `+ both`       = " + GGT + Alcohol + AlcCons"
+)
+specs5 <- c(treat_specs,
+            map(conf_specs, ~ list(w = wide, rhs = .x)))
+conf_res <- map_dfr(names(specs5), function(lab)
     map_dfr(lipid_genes, function(g)
         map_dfr(c("TC", "LDL"), function(o) {
-            r <- fit_one(wide, g, o, conf_specs[[lab]])
+            r <- fit_one(specs5[[lab]]$w, g, o, specs5[[lab]]$rhs)
             if (is.null(r)) return(NULL)
             r %>% mutate(model = lab)
         })))
 write.csv2(conf_res, file.path(out_dir, "confounder_adjustment.csv"), row.names = FALSE)
-cat("\n=== Confounder sensitivity (estimate for the gene change term) ===\n")
+cat("\n=== Treatment handling and confounders (estimate for the gene change term) ===\n")
 print(as.data.frame(conf_res %>%
     mutate(est_p = sprintf("%+.3f (p=%.3f, n=%d)", estimate, pval, n)) %>%
     select(gene, outcome, model, est_p) %>%
@@ -312,8 +370,8 @@ tax_res <- map_dfr(names(groups), function(gn) {
     map_dfr(c("TC", "LDL"), function(oc) {
         d <- w %>% transmute(x = d_tax, x_base = tx_baseline,
                              y = .data[[paste0("f_", oc)]], y_base = .data[[paste0("b_", oc)]],
-                             Age = b_Age, Sex = b_Sex, EthnicityTot = b_EthnicityTot) %>% drop_na()
-        fit <- lm(y ~ x + x_base + y_base + Age + Sex + EthnicityTot, data = d)
+                             Age = b_Age, Sex = b_Sex) %>% drop_na()
+        fit <- lm(y ~ x + x_base + y_base + Age + Sex, data = d)
         ct <- summary(fit)$coefficients["x", ]
         tibble(group = gn, outcome = oc, n = nrow(d), n_species = length(which(colnames(abund) %in% groups[[gn]])),
                estimate = ct[["Estimate"]], se = ct[["Std. Error"]], pval = ct[["Pr(>|t|)"]])
@@ -324,7 +382,7 @@ cat("\n=== Taxonomic group change as the exposure instead of a gene ===\n")
 print(as.data.frame(tax_res), row.names = FALSE, digits = 3)
 
 # carrier overlap across the lipid-associated genes, from the genus catalogue
-cg <- read.csv2("results/1_helius/saltgenes_assembly_helius/saltgene_carriers_genus.csv",
+cg <- read.csv2("results/1_helius/1_annotation/saltgenes_assembly_helius/saltgene_carriers_genus.csv",
                 stringsAsFactors = FALSE) %>%
     mutate(across(c(classifiable, carrier), ~ as.logical(as.character(.)))) %>%
     filter(classifiable, carrier, gene %in% lipid_genes)
@@ -358,14 +416,14 @@ head_to_head <- map_dfr(c("TC", "LDL"), function(oc) {
                           x_base = .data[[paste0("b_log_", index_gene)]],
                           d_ent, ent_base = ent_baseline,
                           y = .data[[paste0("f_", oc)]], y_base = .data[[paste0("b_", oc)]],
-                          Age = b_Age, Sex = b_Sex, EthnicityTot = b_EthnicityTot) %>% drop_na()
+                          Age = b_Age, Sex = b_Sex) %>% drop_na()
     grab <- function(rhs, term) {
         fit <- lm(as.formula(paste("y ~", rhs)), data = d)
         ct <- summary(fit)$coefficients
         if (!term %in% rownames(ct)) return(NULL)
         tibble(estimate = ct[term, "Estimate"], se = ct[term, "Std. Error"], pval = ct[term, "Pr(>|t|)"])
     }
-    cov0 <- "y_base + Age + Sex + EthnicityTot"
+    cov0 <- "y_base + Age + Sex"
     bind_rows(
         grab(paste("x + x_base", cov0, sep = " + "), "x") %>% mutate(term = index_gene, model = "alone"),
         grab(paste("d_ent + ent_base", cov0, sep = " + "), "d_ent") %>% mutate(term = "Enterobacteriaceae", model = "alone"),

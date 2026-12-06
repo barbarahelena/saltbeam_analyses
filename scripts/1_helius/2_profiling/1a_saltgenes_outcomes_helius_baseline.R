@@ -10,7 +10,7 @@
 #   predictor  = per-gene log10 abundance (RPKM-like), same osmoadaptation
 #                gene panel as the SALT-3/BEAM scripts (3_saltgenes_persample.R)
 #   outcome    = baseline BP / cardiometabolic value
-#   model      = lm(y ~ x + Age + Sex + EthnicityTot), adjusted, AND
+#   model      = lm(y ~ x + Age + Sex), adjusted, AND
 #                lm(y ~ x), unadjusted — fit on the same complete-case sample
 #                as the adjusted model (Age non-missing required either
 #                way), so any difference between the two is attributable to
@@ -25,9 +25,11 @@
 # Outcomes: SBP, DBP, MAP (continuous); BMI, WHR, HbA1c, TC, HDL, LDL, Trig
 # (continuous); HT_BPMed, MetSyn, DM (binary — diagnosed conditions). CVD is
 # excluded — too few cases in this cohort to power a per-gene test.
-# FDR is applied once per outcome per model (adjusted/unadjusted counted
-# separately), across all genes tested (same convention as
-# 3_saltgenes_persample.R).
+# FDR is applied once per outcome PANEL per model (adjusted/unadjusted
+# counted separately), across every gene and every outcome in that panel.
+# The panels are BP, glucose, lipids and adiposity; see
+# scripts/outcome_panels.R for the grouping and why the single outcome was
+# the wrong family.
 
 library(tidyverse)
 library(ggthemes)
@@ -38,6 +40,10 @@ library(ggpubr)
 # See scripts/profile_detectors.R for the gate and why it is on
 # attribution, not on per-read precision.
 source("scripts/profile_detectors.R")
+
+# Outcome panels and the per-panel FDR. The 13 outcomes are four constructs,
+# and the correction family is the panel, not the single outcome.
+source("scripts/outcome_panels.R")
 
 # ── Theme ──────────────────────────────────────────────────────────────────────
 theme_Publication <- function(base_size = 14, base_family = "sans") {
@@ -74,13 +80,14 @@ fmt_p <- function(p) {
     format(round(p, 3), nsmall = 3)
 }
 
-dir.create("results/1_helius/saltgenes_helius_baseline", recursive = TRUE, showWarnings = FALSE)
+out_dir <- cohort_out("results/1_helius/2_profiling/saltgenes_helius_baseline")
+dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 1 — LOAD & MATCH SAMPLES (BASELINE ONLY)
 # ══════════════════════════════════════════════════════════════════════════════
 
-clin <- readRDS("data/HELIUS/clinicaldata_long.RDS") %>%
+clin <- helius_clinical() %>%
     filter(timepoint == "baseline")
 
 genes_wide <- read_profile_counts("HELIUS", long = FALSE)
@@ -159,12 +166,19 @@ binary_outcomes <- list(
     DM     = "Diabetes"
 )
 
+# In the nodm cohort the reported outcomes are the BP panel only: DM has no
+# cases there, and HbA1c among people selected for not being diabetic is a
+# restricted-range variable whose coefficient does not mean what the
+# full-cohort one means. See scripts/helius_cohort.R.
+continuous_outcomes <- cohort_keep_outcomes(continuous_outcomes)
+binary_outcomes     <- cohort_keep_outcomes(binary_outcomes)
+
 # Antihypertensive medication suppresses measured BP, so people on it are
 # excluded from the continuous BP outcomes specifically — not from HT_BPMed,
 # whose "Yes" case is meant to include people who are being treated for it.
 bp_outcomes <- c("SBP", "DBP", "MAP")
 
-# model: y ~ x + Age + Sex + EthnicityTot (adjusted) or y ~ x (unadjusted) ;
+# model: y ~ x + Age + Sex (adjusted) or y ~ x (unadjusted) ;
 # key term: x. Both variants use the same complete-case filter (Age
 # non-missing) even when unadjusted, so n matches across the two and any
 # difference is due to adjustment, not a different subsample.
@@ -172,11 +186,11 @@ fit_gene_model <- function(df, gene_col, outcome, binary, adjust = TRUE) {
     p_col <- if (binary) "Pr(>|z|)" else "Pr(>|t|)"
     df$y  <- df[[outcome]]
     df$x  <- df[[gene_col]]
-    df    <- df %>% filter(!is.na(y), !is.na(x), !is.na(Age), !is.na(Sex), !is.na(EthnicityTot))
+    df    <- df %>% filter(!is.na(y), !is.na(x), !is.na(Age), !is.na(Sex))
     if (outcome %in% bp_outcomes) df <- df %>% filter(AntiHT == "No")
     if (nrow(df) < 20) return(NULL)
 
-    form <- if (adjust) y ~ x + Age + Sex + EthnicityTot else y ~ x
+    form <- if (adjust) y ~ x + Age + Sex else y ~ x
     fit <- tryCatch(
         if (binary) {
             glm(form, data = df, family = binomial)
@@ -227,23 +241,17 @@ run_outcome <- function(outcome, label, binary) {
         return(invisible(NULL))
     }
 
-    res <- res %>%
-        group_by(model) %>%
-        mutate(qval = p.adjust(pval, method = "fdr"),
-               sig  = case_when(pval < 0.001 ~ "***", pval < 0.01 ~ "**",
-                                 pval < 0.05 ~ "*", TRUE ~ "")) %>%
-        ungroup() %>%
-        arrange(model, pval)
+    # The FDR family is the outcome panel, so correction waits until every
+    # outcome has been fitted — see scripts/outcome_panels.R. Both the
+    # combined and the per-outcome CSVs are written after it, in Section 3.
+    res <- res %>% arrange(model, pval)
 
     for (m in c("adjusted", "unadjusted")) {
         rm <- res %>% filter(model == m)
-        cat(sprintf("[%s/%s] Modelled genes: %d / %d | Significant (p < 0.05): %d | (q < 0.05): %d\n",
+        cat(sprintf("[%s/%s] Modelled genes: %d / %d | nominal p < 0.05: %d\n",
                     outcome, m, nrow(rm), length(gene_keep),
-                    sum(rm$pval < 0.05, na.rm = TRUE), sum(rm$qval < 0.05, na.rm = TRUE)))
+                    sum(rm$pval < 0.05, na.rm = TRUE)))
     }
-
-    write.csv2(res, sprintf("results/1_helius/saltgenes_helius_baseline/lm_%s.csv", outcome),
-               row.names = FALSE)
     res
 }
 
@@ -255,9 +263,25 @@ all_results <- list()
 for (o in names(continuous_outcomes)) all_results[[o]] <- run_outcome(o, continuous_outcomes[[o]], binary = FALSE)
 for (o in names(binary_outcomes))     all_results[[o]] <- run_outcome(o, binary_outcomes[[o]],     binary = TRUE)
 
-res_combined <- bind_rows(all_results)
-write.csv2(res_combined, "results/1_helius/saltgenes_helius_baseline/lm_all_results.csv", row.names = FALSE)
+res_combined <- bind_rows(all_results) %>%
+    add_outcome_panel() %>%
+    panel_fdr(within = "model") %>%
+    arrange(panel, model, pval)
+
+cat("\n=== FDR within each outcome panel, adjusted and unadjusted separately ===\n")
+report_panel_fdr(res_combined, within = "model")
+
+write.csv2(res_combined, file.path(out_dir, "lm_all_results.csv"), row.names = FALSE)
 cat(sprintf("\nSaved lm_all_results.csv — %d rows total\n", nrow(res_combined)))
+
+# Per-outcome CSVs carry the same panel-corrected q, so there is one q per test
+# in the whole results tree.
+for (o in unique(as.character(res_combined$outcome))) {
+    write.csv2(res_combined %>% filter(as.character(outcome) == o),
+               sprintf(file.path(out_dir, "lm_%s.csv"), o),
+               row.names = FALSE)
+}
+all_results <- split(res_combined, as.character(res_combined$outcome))
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 4 — PLOTS
@@ -320,13 +344,13 @@ plot_outcome <- function(outcome, label, binary) {
         plist <- lapply(seq_len(nrow(sig_up)), function(i)
             plot_fn(df, sig_up$gene[i], outcome, label, sig_up$pval[i]))
         arrange_and_save(plist,
-            sprintf("results/1_helius/saltgenes_helius_baseline/plots_%s_positive.pdf", outcome))
+            sprintf(file.path(out_dir, "plots_%s_positive.pdf"), outcome))
     }
     if (nrow(sig_down) > 0) {
         plist <- lapply(seq_len(nrow(sig_down)), function(i)
             plot_fn(df, sig_down$gene[i], outcome, label, sig_down$pval[i]))
         arrange_and_save(plist,
-            sprintf("results/1_helius/saltgenes_helius_baseline/plots_%s_negative.pdf", outcome))
+            sprintf(file.path(out_dir, "plots_%s_negative.pdf"), outcome))
     }
     cat(sprintf("[%s] Plotted — positive: %d, negative: %d\n", outcome, nrow(sig_up), nrow(sig_down)))
 }
@@ -334,4 +358,4 @@ plot_outcome <- function(outcome, label, binary) {
 for (o in names(continuous_outcomes)) plot_outcome(o, continuous_outcomes[[o]], binary = FALSE)
 for (o in names(binary_outcomes))     plot_outcome(o, binary_outcomes[[o]],     binary = TRUE)
 
-message("\nDone. Results written to results/1_helius/saltgenes_helius_baseline/")
+message(sprintf("\nDone. Results written to %s/", out_dir))

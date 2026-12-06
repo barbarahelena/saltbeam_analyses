@@ -67,8 +67,8 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-assembly_dir <- "results/1_helius/saltgenes_assembly_helius"
-out_dir      <- "results/1_helius/osmotolerance_species_check"
+assembly_dir <- "results/1_helius/1_annotation/saltgenes_assembly_helius"
+out_dir      <- "results/1_helius/3_osmorich/osmotolerance_species_check"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 # ══════════════════════════════════════════════════════════════════════════════

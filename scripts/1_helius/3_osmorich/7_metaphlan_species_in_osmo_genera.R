@@ -59,14 +59,14 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-assembly_dir <- "results/1_helius/saltgenes_assembly_helius"
-out_dir      <- "results/1_helius/metaphlan_osmo_genera_bp"
+assembly_dir <- "results/1_helius/1_annotation/saltgenes_assembly_helius"
+out_dir <- cohort_out("results/1_helius/3_osmorich/metaphlan_osmo_genera_bp")
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 detect_thr    <- 0.10
 cut_resistant <- osmo_cuts()$resistant   # from gene_panel.R
 cut_sensitive <- osmo_cuts()$sensitive
-covars        <- c("Age", "Sex", "EthnicityTot")
+covars        <- c("Age", "Sex")
 outcomes_lm   <- c("SBP", "DBP", "MAP")
 outcomes_bin  <- c("HT_BPMed")
 
@@ -102,7 +102,7 @@ cat(sprintf("Scored GTDB genera: %d -> %d normalised names (%d merged)\n",
 
 abund  <- readRDS("data/HELIUS/shotgun_abundance.RDS")
 taxtab <- readRDS("data/HELIUS/shotgun_taxtable.RDS")
-clin   <- readRDS("data/HELIUS/clinicaldata_long.RDS") %>%
+clin   <- helius_clinical() %>%
     filter(timepoint == "baseline") %>%
     mutate(MAP = (SBP + 2 * DBP) / 3)
 
@@ -253,7 +253,7 @@ p_cont <- res %>%
          y = "mmHg per log10 relative abundance",
          title = "MetaPhlAn species abundance vs blood pressure, against their genus osmoadaptation score",
          subtitle = paste0(nrow(tested), " species in ", n_distinct(tested$gen_norm),
-                           " scored genera, adjusted for age, sex and ethnicity.\n",
+                           " scored genera, adjusted for age and sex.\n",
                            "Point size = precision, colour = prevalence; red line = ",
                            "inverse-variance weighted fit.")) +
     theme_Publication() +
@@ -318,7 +318,7 @@ forest_for <- function(grp, file, pooled_file) {
              title = sprintf("%s species: abundance vs baseline blood pressure", grp),
              subtitle = sprintf(paste0("%d MetaPhlAn species in genera carrying %s distinct ",
                                        "osmoadaptation mechanisms (of 6).\nAdjusted for age, ",
-                                       "sex and ethnicity; ordered by the SBP estimate. ",
+                                       "sex; ordered by the SBP estimate. ",
                                        "Red line = pooled effect."),
                                 n_sp,
                                 if (grp == "osmoresistant") paste0(">= ", cut_resistant)
@@ -338,14 +338,16 @@ forest_for("osmosensitive", "osmosensitive_species_forest.pdf",
            "osmosensitive_forest_pooled.csv")
 
 # ══════════════════════════════════════════════════════════════════════════════
-# SECTION 5: IS ETHNICITY ADJUSTMENT REMOVING SALT VARIATION?
+# SECTION 5: WHAT ETHNICITY WOULD HAVE ABSORBED
 # ══════════════════════════════════════════════════════════════════════════════
 
-# Adjusting for ethnicity would be wrong if ethnicity were mainly a proxy for
-# salt intake, since that is the exposure's upstream driver. It is not, here:
-# the shotgun subcohort holds only two of the six HELIUS groups, and their
-# sodium intake is indistinguishable. Ethnicity does predict BP, so it stays in
-# the primary model — but both versions are fitted so the choice is visible.
+# No model in this project adjusts for ethnicity. In a multi-ethnic cohort it
+# sits upstream of diet, environment and the microbiome itself, so conditioning
+# on it removes variation the exposure is made of instead of confounding.
+#
+# What stays here is the description that makes the decision auditable: how the
+# shotgun subcohort is composed, and how much of the sodium and outcome
+# variance ethnicity would have taken with it. No model is fitted with it.
 cat("\nEthnic groups in the shotgun subcohort:\n")
 print(table(droplevels(factor(df$EthnicityTot))))
 
@@ -363,43 +365,5 @@ for (o in outcomes_lm) {
     cat(sprintf("Ethnicity -> %s: R2 = %.4f, p = %.3g\n", o,
                 summary(m)$r.squared, anova(m)$`Pr(>F)`[1]))
 }
-
-fit_cov <- function(exposure, outcome, binary, cv) {
-    fm <- as.formula(paste(outcome, "~", paste(c(exposure, cv), collapse = " + ")))
-    mod <- try(if (binary) glm(fm, data = dd, family = binomial) else lm(fm, data = dd),
-               silent = TRUE)
-    if (inherits(mod, "try-error")) return(NULL)
-    cf <- summary(mod)$coefficients
-    if (!exposure %in% rownames(cf)) return(NULL)
-    tibble(key = exposure, outcome = outcome,
-           estimate = cf[exposure, 1], se = cf[exposure, 2], pval = cf[exposure, 4])
-}
-
-cov_sets <- list("with ethnicity" = covars,
-                 "without ethnicity" = setdiff(covars, "EthnicityTot"))
-
-sens <- imap_dfr(cov_sets, function(cv, nm)
-    map_dfr(outcomes_lm, function(o)
-        map_dfr(tested$key, ~ fit_cov(.x, o, FALSE, cv))) %>% mutate(spec = nm)) %>%
-    left_join(tested %>% select(key, mp_species, osmo_score, group), by = "key")
-
-sens_pool <- sens %>%
-    filter(group != "intermediate", is.finite(se), se > 0) %>%
-    group_by(spec, outcome, group) %>%
-    summarise(k = n(), pooled = sum(estimate / se^2) / sum(1 / se^2),
-              se_pooled = sqrt(1 / sum(1 / se^2)), .groups = "drop") %>%
-    mutate(pval = 2 * pnorm(-abs(pooled / se_pooled)))
-write.csv2(sens_pool, file.path(out_dir, "ethnicity_sensitivity.csv"), row.names = FALSE)
-cat("\nPooled slope by group, with and without ethnicity:\n")
-print(as.data.frame(sens_pool %>% arrange(group, outcome, spec)))
-
-cat("\nCorrelation of per-species estimates across the two models:\n")
-print(as.data.frame(sens %>%
-    select(key, outcome, spec, estimate) %>%
-    pivot_wider(names_from = spec, values_from = estimate) %>%
-    group_by(outcome) %>%
-    summarise(r = cor(`with ethnicity`, `without ethnicity`),
-              max_abs_diff = max(abs(`with ethnicity` - `without ethnicity`)),
-              .groups = "drop")))
 
 cat("\nDone.\n")

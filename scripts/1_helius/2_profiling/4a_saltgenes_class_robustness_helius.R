@@ -9,7 +9,7 @@
 #    OpuB is an ABC importer, the choline-specific sibling of OpuC, so the old
 #    class mixed two choline-oxidising enzymes (betA/betB) with three
 #    transporter subunits. They now sit in "Glycine betaine uptake (OpuB)",
-#    kept separate from OpuC rather than merged, because OpuB and OpuC are
+#    kept separate from OpuC and not merged, because OpuB and OpuC are
 #    near-homologs that DIAMOND confuses most readily — merging them would
 #    hide exactly the ambiguity worth seeing. galE leaves the panel entirely:
 #    it is a Leloir epimerase and LPS precursor gene, not a stress gene, and
@@ -40,7 +40,10 @@ library(ggsci)
 # attribution, not on per-read precision.
 source("scripts/profile_detectors.R")
 
-out_dir <- "results/1_helius/saltgenes_class_robustness"
+# Outcome panels and the per-panel FDR.
+source("scripts/outcome_panels.R")
+
+out_dir <- cohort_out("results/1_helius/2_profiling/saltgenes_class_robustness")
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 min_genes_detected <- 10
@@ -93,7 +96,26 @@ gene_class_map <- tribble(
 outcomes <- c("SBP", "DBP", "MAP", "BMI", "WHR", "HbA1c", "TC", "HDL", "LDL", "Trig",
               "HT_BPMed", "MetSyn", "DM")
 binary_set  <- c("HT_BPMed", "MetSyn", "DM")
+# In the nodm cohort the reported outcomes are the BP panel only: DM has no
+# cases there, and HbA1c among people selected for not being diabetic is a
+# restricted-range variable whose coefficient does not mean what the
+# full-cohort one means. See scripts/helius_cohort.R.
+outcomes   <- cohort_keep_outcomes(outcomes)
+binary_set <- cohort_keep_outcomes(binary_set)
+
 bp_outcomes <- c("SBP", "DBP", "MAP")
+
+# The terms each specification adds on top of x + Age + Sex, named so a cohort
+# with no metformin users can drop the specifications that carry it: in the
+# nodm cohort Metformin has one level and those models cannot be fitted.
+spec_terms <- list(
+    base   = character(0),
+    drugs  = c("Metformin", "LLD"),
+    entero = "log_ent",
+    full   = c("Metformin", "LLD", "log_ent")
+)
+spec_terms <- cohort_drop_drug_specs(spec_terms)
+specs      <- names(spec_terms)
 
 # ── Enterobacteriaceae relative abundance per sample ──────────────────────────
 abund  <- readRDS("data/HELIUS/shotgun_abundance.RDS")
@@ -108,7 +130,7 @@ cat(sprintf("Enterobacteriaceae: %d species, detected in %.1f%% of samples\n",
 
 # ── Per-visit class analysis ──────────────────────────────────────────────────
 process_timepoint <- function(tp_filter, tp_label) {
-    clin <- readRDS("data/HELIUS/clinicaldata_long.RDS") %>% filter(timepoint == tp_filter)
+    clin <- helius_clinical() %>% filter(timepoint == tp_filter)
 
     genes_wide <- read_profile_counts("HELIUS", long = FALSE)
 
@@ -145,12 +167,12 @@ process_timepoint <- function(tp_filter, tp_label) {
         binary <- outcome %in% binary_set
         d <- df %>%
             transmute(x = .data[[paste0("class_", cl)]], y = .data[[outcome]],
-                      Age, Sex, EthnicityTot, AntiHT, Metformin, LLD, log_ent) %>%
-            drop_na(x, y, Age, Sex, EthnicityTot)
+                      Age, Sex, AntiHT, Metformin, LLD, log_ent) %>%
+            drop_na(x, y, Age, Sex)
         if (outcome %in% bp_outcomes) d <- d %>% filter(AntiHT == "No")
-        rhs <- "x + Age + Sex + EthnicityTot"
-        if (spec %in% c("drugs", "full")) { rhs <- paste(rhs, "+ Metformin + LLD"); d <- d %>% drop_na(Metformin, LLD) }
-        if (spec %in% c("entero", "full")) { rhs <- paste(rhs, "+ log_ent"); d <- d %>% drop_na(log_ent) }
+        add <- spec_terms[[spec]]
+        rhs <- paste(c("x + Age + Sex", add), collapse = " + ")
+        if (length(add) > 0) d <- d %>% drop_na(all_of(add))
         if (nrow(d) < 20) return(NULL)
         if (binary && n_distinct(d$y) < 2) return(NULL)
         f <- as.formula(paste("y ~", rhs))
@@ -166,15 +188,14 @@ process_timepoint <- function(tp_filter, tp_label) {
     }
 
     expand_grid(cl = classes_present, outcome = outcomes,
-                spec = c("base", "drugs", "entero", "full")) %>%
+                spec = specs) %>%
         pmap_dfr(function(cl, outcome, spec) fit_cell(cl, outcome, spec))
 }
 
 res <- bind_rows(process_timepoint("baseline", "baseline"),
                  process_timepoint("follow-up", "follow-up")) %>%
-    group_by(timepoint, outcome, spec) %>%
-    mutate(qval = p.adjust(pval, method = "fdr")) %>%
-    ungroup()
+    add_outcome_panel() %>%
+    panel_fdr(within = c("timepoint", "spec"))
 
 write.csv2(res, file.path(out_dir, "class_robustness_all.csv"), row.names = FALSE)
 
@@ -182,6 +203,9 @@ cat("\n=== nominal cells per specification ===\n")
 print(as.data.frame(res %>% group_by(spec) %>%
     summarise(tests = n(), nominal = sum(pval < 0.05), fdr = sum(qval < 0.05),
               expected = round(0.05 * n(), 1), .groups = "drop")), row.names = FALSE)
+
+cat("\n=== FDR within each outcome panel, per visit and specification ===\n")
+report_panel_fdr(res, within = c("timepoint", "spec"))
 
 # ── Cross-visit concordance, base specification ───────────────────────────────
 conc <- res %>% filter(spec == "base") %>%
@@ -206,13 +230,16 @@ track <- res %>% semi_join(base_hits, by = c("timepoint", "class", "outcome")) %
     arrange(pval_base)
 write.csv2(track, file.path(out_dir, "class_nominal_cells_tracked.csv"), row.names = FALSE)
 cat("\n=== each base-nominal cell, p under each specification ===\n")
-print(as.data.frame(track %>%
-    transmute(timepoint, class, outcome,
-              base = sprintf("%+.3f (%.4f)", estimate_base, pval_base),
-              drugs = sprintf("%+.3f (%.4f)", estimate_drugs, pval_drugs),
-              entero = sprintf("%+.3f (%.4f)", estimate_entero, pval_entero),
-              full = sprintf("%+.3f (%.4f)", estimate_full, pval_full))),
-    row.names = FALSE)
+# One column per surviving specification: a cohort with no metformin users has
+# no drugs or full model, so the columns follow `specs` instead of being named.
+disp <- track %>% select(timepoint, class, outcome)
+for (s in specs) {
+    disp[[s]] <- sprintf("%+.3f (%.4f)",
+                         track[[paste0("estimate_", s)]], track[[paste0("pval_", s)]])
+}
+print(as.data.frame(disp), row.names = FALSE)
 
-cat(sprintf("\nbase-nominal cells surviving p<0.05 in the full model: %d / %d\n",
-            sum(track$pval_full < 0.05, na.rm = TRUE), nrow(track)))
+most_adjusted <- tail(specs, 1)
+cat(sprintf("\nbase-nominal cells surviving p<0.05 in the %s model: %d / %d\n",
+            most_adjusted,
+            sum(track[[paste0("pval_", most_adjusted)]] < 0.05, na.rm = TRUE), nrow(track)))

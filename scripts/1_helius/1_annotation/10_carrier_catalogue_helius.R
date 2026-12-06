@@ -14,7 +14,7 @@
 # association survives adjustment for the summed abundance of its carrier
 # taxa is harder to dismiss as a taxon shift wearing the gene's name.
 # HELIUS is the single reference catalogue for all cohorts — the trials
-# inherit it rather than defining carriers from their own, far smaller,
+# inherit it instead of defining carriers from their own, far smaller,
 # assembly sets.
 #
 # CARRIER RULE — a taxon is a carrier of a gene when the gene is present in
@@ -23,17 +23,20 @@
 # not called non-carriers: a singleton bin's "gene absent" is one annotation
 # away from noise, and lumping those in with true non-carriers would bias the
 # adjustment set. The floor costs little — see the coverage figures printed by
-# Section 1 — because it mostly removes singleton species rather than bins.
+# Section 1 — because it mostly removes singleton species, not bins.
 #
 # The floor and the >=50% rule interact at exactly 2 bins, where carriage can
 # only be 0, 0.5 or 1 and ">=50%" lets a single carrying bin make the call.
 # Section 2 quantifies how much that matters (how many 2-bin pairs sit exactly
 # at 0.5, and how many calls a strict >50% rule would flip) so the choice is
-# documented rather than assumed.
+# documented, not assumed.
 #
-# galE and murB are kept in the table but flagged `housekeeping`, so consumers
-# can drop them the way scripts/2_trials/4_annotation/4_saltgenes_assembly.R
-# Section 4 does without this script having to decide for them.
+# The `housekeeping` flag is now empty for every gene. galE and murB carried it
+# and were dropped from carrier counts on that basis, which was wrong: they are
+# in the panel, with mazG, because the galE/murB/mazG combination is reported
+# to induce osmoadaptation. They are counted like any other family. The column
+# stays so downstream readers keep working, and so the change is visible as a
+# change instead of a vanished column.
 #
 # Section 1: Species-level carrier catalogue
 # Section 2: Sensitivity of the call to the bin floor and the 50% rule
@@ -72,13 +75,13 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-out_dir <- "results/1_helius/saltgenes_assembly_helius"
+out_dir <- "results/1_helius/1_annotation/saltgenes_assembly_helius"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 min_taxon_bins <- 2    # taxa with fewer MIMAG-HQ bins are left unclassified
 min_carriage   <- 0.5  # fraction of a taxon's bins carrying the gene
 
-housekeeping_genes <- c("galE", "murB")
+housekeeping_genes <- character(0)   # see the header: no family is a control
 
 # Detector quality: scripts/detector_classes.R, which pins the annotate-scale
 # benchmark to the refdb version that built annotate_gene_counts.tsv (v9).
@@ -88,7 +91,10 @@ housekeeping_genes <- c("galE", "murB")
 # should use genes_unusable_for("presence"|"absence") explicitly.
 source("scripts/detector_classes.R")
 source("scripts/bin_quality.R")
-genes_excluded <- character(0)
+# Families carried by most bins add no taxonomic contrast; see the header there
+# for the cut and for the three families whose phenotype signal goes with them.
+source("scripts/omnipresent_genes.R")
+genes_excluded <- omnipresent_genes
 
 bin_hq <- read_csv2(file.path(out_dir, "bin_annotation_merged.csv"), show_col_types = FALSE) %>%
     filter_bin_quality()

@@ -1,7 +1,7 @@
 # Osmoadaptation gene load vs blood pressure and cardiometabolic outcomes — HELIUS follow-up
 # Barbara Verhaar, bjh.verhaar@gmail.com
 #
-# Question: cross-sectionally at follow-up (~9 years after baseline), does a participant's total
+# Question: cross-sectionally at follow-up (a median 6.3 years after baseline), does a participant's total
 # gut-microbiome osmoadaptation gene load (or the breadth of the repertoire)
 # associate with BP and other cardiometabolic outcomes in a
 # general-population, multi-ethnic cohort?
@@ -13,12 +13,16 @@
 #                gene_richness = count of distinct genes detected (>0 RPKM)
 #                                 — breadth of the repertoire ("how many")
 #   outcome    = follow-up BP / cardiometabolic value
-#   model      = lm(y ~ x + Age + Sex + EthnicityTot)
+#   model      = lm(y ~ x + Age + Sex)
 #                (glm, family = binomial, for the binary outcomes)
 #
-# Gene panel: same pooled-detection filter (>=10% of samples) as
-# 1b_saltgenes_outcomes_helius_followup.R, re-derived independently here so
-# this script doesn't depend on that one's in-memory objects.
+# Gene panel: the detector gate (profile_gene_gate — omnipresence only;
+# paralog_mixed families are kept in since gene_load sums panel-level
+# abundance rather than attributing a hit to one specific family), re-derived
+# independently here so this script doesn't depend on
+# 1b_saltgenes_outcomes_helius_followup.R's in-memory objects. Unlike that
+# per-gene script, gene_load/gene_richness sum over the whole gated panel and
+# do not apply a further within-cohort prevalence filter.
 #
 # Outcomes: SBP, DBP, MAP (continuous); BMI, WHR, HbA1c, TC, HDL, LDL, Trig
 # (continuous); HT_BPMed, MetSyn, DM, CVD (binary — diagnosed conditions).
@@ -70,19 +74,20 @@ fmt_p <- function(p) {
     format(round(p, 3), nsmall = 3)
 }
 
-dir.create("results/1_helius/bp_saltgenes_helius_followup", recursive = TRUE, showWarnings = FALSE)
+out_dir <- cohort_out("results/1_helius/2_profiling/bp_saltgenes_helius_followup")
+dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 1 — LOAD & MATCH SAMPLES (FOLLOW-UP ONLY), GENE LOAD / RICHNESS
 # ══════════════════════════════════════════════════════════════════════════════
 
-clin <- readRDS("data/HELIUS/clinicaldata_long.RDS") %>%
+clin <- helius_clinical() %>%
     filter(timepoint == "follow-up")
 
 genes_wide <- read_profile_counts("HELIUS", long = FALSE)
 
 genes_in_matrix <- setdiff(names(genes_wide), "sampleID")
-gene_cols_all   <- profile_gene_gate(genes_in_matrix)
+gene_cols_all   <- profile_gene_gate(genes_in_matrix, include_paralog_mixed = TRUE)
 genes_wide      <- genes_wide %>% select(all_of(c("sampleID", gene_cols_all)))
 
 df <- clin %>%
@@ -109,16 +114,12 @@ if (n_dropped > 0) {
     df <- df[sample_richness_all >= min_genes_detected, ]
 }
 
-# ── Gene prevalence filter — within follow-up samples ───────────────────────────
-detect_thr <- 0.10
-gene_mat_all <- as.matrix(df[gene_cols_all])
-gene_prev <- colSums(gene_mat_all > 0, na.rm = TRUE) / nrow(gene_mat_all)
-gene_keep <- names(gene_prev)[gene_prev >= detect_thr]
-
-cat(sprintf("Genes passing detection filter (>=%.0f%% of samples): %d / %d\n",
-            detect_thr * 100, length(gene_keep), length(gene_cols_all)))
-
 # ── Gene load / richness ───────────────────────────────────────────────────────
+# No additional within-cohort prevalence filter here: the detector gate above
+# (profile_gene_gate) already restricts the panel to attributable,
+# non-omnipresent families, and gene_load/gene_richness are meant to summarise
+# that whole panel rather than a further, sample-set-dependent subset of it.
+gene_keep <- gene_cols_all
 gene_mat <- as.matrix(df[gene_keep])
 gene_mat[is.na(gene_mat)] <- 0
 
@@ -163,6 +164,13 @@ predictors <- list(
     gene_richness = "Osmoadaptation gene richness, count"
 )
 
+# In the nodm cohort the reported outcomes are the BP panel only: DM has no
+# cases there, and HbA1c among people selected for not being diabetic is a
+# restricted-range variable whose coefficient does not mean what the
+# full-cohort one means. See scripts/helius_cohort.R.
+continuous_outcomes <- cohort_keep_outcomes(continuous_outcomes)
+binary_outcomes     <- cohort_keep_outcomes(binary_outcomes)
+
 outcome_labels <- c(continuous_outcomes, binary_outcomes)
 is_binary <- setNames(c(rep(FALSE, length(continuous_outcomes)), rep(TRUE, length(binary_outcomes))),
                       names(outcome_labels))
@@ -172,20 +180,20 @@ is_binary <- setNames(c(rep(FALSE, length(continuous_outcomes)), rep(TRUE, lengt
 # whose "Yes" case is meant to include people who are being treated for it.
 bp_outcomes <- c("SBP", "DBP", "MAP")
 
-# model: y ~ x + Age + Sex + EthnicityTot ; key term: x
+# model: y ~ x + Age + Sex ; key term: x
 fit_pred_model <- function(df, pred, outcome, binary) {
     p_col <- if (binary) "Pr(>|z|)" else "Pr(>|t|)"
     df$y  <- df[[outcome]]
     df$x  <- df[[pred]]
-    df    <- df %>% filter(!is.na(y), !is.na(x), !is.na(Age), !is.na(Sex), !is.na(EthnicityTot))
+    df    <- df %>% filter(!is.na(y), !is.na(x), !is.na(Age), !is.na(Sex))
     if (outcome %in% bp_outcomes) df <- df %>% filter(AntiHT == "No")
     if (nrow(df) < 20) return(NULL)
 
     fit <- tryCatch(
         if (binary) {
-            glm(y ~ x + Age + Sex + EthnicityTot, data = df, family = binomial)
+            glm(y ~ x + Age + Sex, data = df, family = binomial)
         } else {
-            lm(y ~ x + Age + Sex + EthnicityTot, data = df)
+            lm(y ~ x + Age + Sex, data = df)
         },
         error = function(e) NULL
     )
@@ -237,14 +245,14 @@ for (pred_name in names(predictors)) {
         arrange(pval)
 
     all_results[[pred_name]] <- res
-    write.csv2(res, sprintf("results/1_helius/bp_saltgenes_helius_followup/lm_%s.csv", pred_name),
+    write.csv2(res, sprintf(file.path(out_dir, "lm_%s.csv"), pred_name),
                row.names = FALSE)
     cat(sprintf("  Saved lm_%s.csv — %d outcomes tested, %d significant (p<0.05), %d (q<0.05)\n",
                 pred_name, nrow(res), sum(res$pval < 0.05), sum(res$qval < 0.05)))
 }
 
 res_combined <- bind_rows(all_results)
-write.csv2(res_combined, "results/1_helius/bp_saltgenes_helius_followup/lm_all_results.csv", row.names = FALSE)
+write.csv2(res_combined, file.path(out_dir, "lm_all_results.csv"), row.names = FALSE)
 cat(sprintf("\nSaved lm_all_results.csv — %d rows total\n", nrow(res_combined)))
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -305,8 +313,8 @@ for (pred_name in names(all_results)) {
     })
 
     arrange_and_save(plist,
-        sprintf("results/1_helius/bp_saltgenes_helius_followup/plots_%s_all_outcomes.pdf", pred_name))
+        sprintf(file.path(out_dir, "plots_%s_all_outcomes.pdf"), pred_name))
     cat(sprintf("Saved: plots_%s_all_outcomes.pdf\n", pred_name))
 }
 
-message("\nDone. Results written to results/1_helius/bp_saltgenes_helius_followup/")
+message(sprintf("\nDone. Results written to %s/", out_dir))

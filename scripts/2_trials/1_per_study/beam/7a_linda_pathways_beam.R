@@ -153,7 +153,7 @@ df_all <- df_all %>%
 # log2-ratio internally on the raw proportions passed in below — this CLR
 # matrix is only used for the boxplots.
 # Per-pathway pseudocount: half that pathway's own smallest observed
-# non-zero proportion, rather than one constant shared across pathways of
+# non-zero proportion, instead of one constant shared across pathways of
 # very different typical abundance.
 clr_pseudo <- apply(prop_mat, 2, function(x) {
     nz <- x[x > 0]

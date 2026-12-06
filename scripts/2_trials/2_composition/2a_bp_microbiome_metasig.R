@@ -43,7 +43,7 @@ library(circlize)
 
 # log10(relative abundance + pseudocount), per species independently. The
 # pseudocount itself is per-species too: half that species' own smallest
-# observed non-zero abundance, rather than one constant shared across
+# observed non-zero abundance, instead of one constant shared across
 # species of very different typical abundance.
 log_transform_wide <- function(wide_df, id_col) {
     species_cols <- setdiff(names(wide_df), id_col)
@@ -167,7 +167,7 @@ labs_salt_wide <- readRDS("data/processed_data/SALT3_long_labs.rds") %>%
 # SALT-3 only. The "-LOD door 2" version of the biomarker sheet is used: same
 # values as the 2025 sheet, but numeric throughout with below-LOD readings set
 # to LOD/2, so every value is > 0 and a log ratio is always defined. Response
-# = log2(HSD / LSD) rather than a raw difference, since these markers span
+# = log2(HSD / LSD) and not a raw difference, since these markers span
 # orders of magnitude between participants (e.g. renin suppression is
 # multiplicative).
 biomarkers_salt <- read_excel("data/SALT/dataset biomarkers compleet -LOD door 2 (MK).xlsx") %>%

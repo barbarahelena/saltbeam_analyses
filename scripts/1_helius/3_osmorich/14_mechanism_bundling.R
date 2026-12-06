@@ -13,7 +13,7 @@
 #   S2 betaine bundled  5 — synthesis and transport of betaine merged
 #   S3 solute vs ion    2 — organic osmolyte acquisition vs ion homeostasis
 #   S4 BCCT separated   betaine split by superfamily, so the BCCT route is
-#                       visible on its own rather than merged into ABC
+#                       visible on its own and not merged into ABC
 #   S5 no K+ transport  potassium dropped entirely, leaving only the machinery
 #                       specific to osmotic adaptation. K+ uptake via Trk/Ktr is
 #                       general ion homeostasis present in most bacteria
@@ -68,12 +68,12 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-assembly_dir <- "results/1_helius/saltgenes_assembly_helius"
-out_dir      <- "results/1_helius/osmo_mechanism_bundling"
+assembly_dir <- "results/1_helius/1_annotation/saltgenes_assembly_helius"
+out_dir <- cohort_out("results/1_helius/3_osmorich/osmo_mechanism_bundling")
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 detect_thr <- 0.10
-covars     <- c("Age", "Sex", "EthnicityTot")
+covars     <- c("Age", "Sex")
 outcomes   <- c("MAP", "SBP", "DBP")
 
 norm_genus <- function(x) str_to_lower(str_remove(str_remove(x, "_[A-Z]+$"), "^Candidatus "))
@@ -82,30 +82,51 @@ norm_genus <- function(x) str_to_lower(str_remove(str_remove(x, "_[A-Z]+$"), "^C
 # SECTION 1: THE FOUR GROUPINGS
 # ══════════════════════════════════════════════════════════════════════════════
 
-# Superfamily assignment for the betaine-related families actually emitted.
-# betL is the panel's only BCCT-family member; QacT (L. plantarum), ProP and
-# BetT are BCCT/secondary routes the panel does not contain at all.
-bundles <- tribble(
-    ~gene,    ~S1_class,                   ~S2_betaine,            ~S3_broad,            ~S4_bcct,             ~S5_noK,
-    "betA",   "Glycine betaine synthesis", "Betaine (any route)",  "Organic osmolyte",   "Betaine synthesis",  "Betaine",
-    "betL",   "Glycine betaine transport", "Betaine (any route)",  "Organic osmolyte",   "Betaine BCCT",       "Betaine",
-    "opuAA",  "Glycine betaine transport", "Betaine (any route)",  "Organic osmolyte",   "Betaine ABC",        "Betaine",
-    "opuAB",  "Glycine betaine transport", "Betaine (any route)",  "Organic osmolyte",   "Betaine ABC",        "Betaine",
-    "proX",   "Glycine betaine transport", "Betaine (any route)",  "Organic osmolyte",   "Betaine ABC",        "Betaine",
-    "otsA",   "Trehalose",                 "Trehalose",            "Organic osmolyte",   "Trehalose",          "Trehalose",
-    "otsB",   "Trehalose",                 "Trehalose",            "Organic osmolyte",   "Trehalose",          "Trehalose",
-    "ectA",   "Ectoine",                   "Ectoine",              "Organic osmolyte",   "Ectoine",            "Ectoine",
-    "ectC",   "Ectoine",                   "Ectoine",              "Organic osmolyte",   "Ectoine",            "Ectoine",
-    "kdpA",   "Potassium transport",       "Potassium transport",  "Ion homeostasis",    "Potassium transport", NA,
-    "ktrA",   "Potassium transport",       "Potassium transport",  "Ion homeostasis",    "Potassium transport", NA,
-    "trkA",   "Potassium transport",       "Potassium transport",  "Ion homeostasis",    "Potassium transport", NA,
-    "nhaA",   "Na+/H+ antiport",           "Na+/H+ antiport",      "Ion homeostasis",    "Na+/H+ antiport",    "Na+/H+ antiport",
-    "mrpB",   "Na+/H+ antiport",           "Na+/H+ antiport",      "Ion homeostasis",    "Na+/H+ antiport",    "Na+/H+ antiport",
-    "mrpE",   "Na+/H+ antiport",           "Na+/H+ antiport",      "Ion homeostasis",    "Na+/H+ antiport",    "Na+/H+ antiport",
-    "mrpF",   "Na+/H+ antiport",           "Na+/H+ antiport",      "Ion homeostasis",    "Na+/H+ antiport",    "Na+/H+ antiport",
-    "mrpG",   "Na+/H+ antiport",           "Na+/H+ antiport",      "Ion homeostasis",    "Na+/H+ antiport",    "Na+/H+ antiport",
-    "mrpA_mrpB_fused", "Na+/H+ antiport",  "Na+/H+ antiport",      "Ion homeostasis",    "Na+/H+ antiport",    "Na+/H+ antiport"
-)
+# THE SCHEMES ARE DERIVED FROM gene_class_map, NOT LISTED HERE.
+# This table used to be hardcoded, and it drifted: it named 18 families while
+# core_genes() returned 29, disagreeing in both directions, and the guard below
+# stopped the script. Building each scheme as a rule over the class map means a
+# family added to or removed from the panel is carried automatically and the
+# two can no longer disagree.
+#
+# Each scheme is a different coarseness of the same classes:
+#   S1  the classes themselves
+#   S2  the two betaine classes merged — synthesis and uptake are one mechanism
+#       for the purpose of "does this genus have a betaine route"
+#   S3  organic osmolyte vs ion homeostasis vs membrane: the broadest split
+#   S4  as S2, but betaine uptake split by transporter superfamily, the one
+#       distinction the class map does not carry. betL is the panel's only
+#       BCCT member; the opu* families are ABC; proX is the ProU ABC binding
+#       protein. A betaine-transport family not named is treated as ABC, and
+#       any gene outside that class falls through to its class.
+#   S5  as S2, with potassium transport dropped (NA = counts toward nothing)
+#
+# A scheme that returns NA for a family excludes it from that scheme's score,
+# which is how S5 removes potassium.
+
+betaine_classes <- c("Glycine betaine synthesis", "Glycine betaine transport")
+osmolyte_classes <- c(betaine_classes, "Compatible-solute transport",
+                      "Trehalose", "Ectoine")
+ion_classes      <- c("Potassium transport", "Na+/H+ antiport")
+bcct_genes       <- c("betL")
+
+bundles <- gene_class_map %>%
+    filter(core) %>%
+    transmute(
+        gene,
+        S1_class   = class,
+        S2_betaine = if_else(class %in% betaine_classes, "Betaine (any route)", class),
+        S3_broad   = case_when(class %in% osmolyte_classes ~ "Organic osmolyte",
+                               class %in% ion_classes      ~ "Ion homeostasis",
+                               TRUE                        ~ "Membrane response"),
+        S4_bcct    = case_when(
+            class == "Glycine betaine synthesis" ~ "Betaine synthesis",
+            class == "Glycine betaine transport" & gene %in% bcct_genes ~ "Betaine BCCT",
+            class == "Glycine betaine transport" ~ "Betaine ABC",
+            TRUE ~ class),
+        S5_noK     = case_when(class == "Potassium transport" ~ NA_character_,
+                               class %in% betaine_classes     ~ "Betaine",
+                               TRUE                           ~ class))
 
 schemes <- c(S1_class = "S1 class map (6)", S2_betaine = "S2 betaine bundled (5)",
              S3_broad = "S3 solute vs ion (2)", S4_bcct = "S4 BCCT separated (7)",
@@ -115,7 +136,16 @@ carriers <- read.csv2(file.path(assembly_dir, "saltgene_carriers_genus.csv"),
                       stringsAsFactors = FALSE) %>%
     mutate(across(c(classifiable, carrier, housekeeping), ~ as.logical(as.character(.))))
 cores <- core_genes(unique(carriers$gene))
-stopifnot(setequal(cores, bundles$gene))
+# bundles is built from gene_class_map, so it covers every core family by
+# construction. The guard now only catches a core family the class map does not
+# describe at all, which would be a panel/class-map mismatch upstream.
+missing_from_map <- setdiff(cores, bundles$gene)
+if (length(missing_from_map)) {
+    stop(sprintf("Core families absent from gene_class_map: %s",
+                 paste(sort(missing_from_map), collapse = ", ")))
+}
+bundles <- bundles %>% filter(gene %in% cores)
+cat(sprintf("Bundling %d core families, derived from the class map\n", nrow(bundles)))
 
 cat("Carriage rate of each core family across classifiable genera:\n")
 print(as.data.frame(carriers %>% filter(classifiable, gene %in% cores) %>%
@@ -162,7 +192,7 @@ print(as.data.frame(bcct_only %>% select(taxon)))
 
 abund  <- readRDS("data/HELIUS/shotgun_abundance.RDS")
 taxtab <- readRDS("data/HELIUS/shotgun_taxtable.RDS")
-clin   <- readRDS("data/HELIUS/clinicaldata_long.RDS") %>%
+clin   <- helius_clinical() %>%
     filter(timepoint == "baseline") %>%
     mutate(MAP = (SBP + 2 * DBP) / 3)
 
@@ -217,7 +247,7 @@ p <- primary %>%
     labs(x = "mmHg per log10 relative abundance of the selected taxa", y = NULL,
          title = "Does bundling the panel into functional mechanisms change the answer?",
          subtitle = paste0("Aggregate abundance of taxa scoring at or above each scheme's cut, ",
-                           "adjusted for age, sex and ethnicity.\nBundling redistributes a ",
+                           "adjusted for age and sex.\nBundling redistributes a ",
                            "signal already concentrated in potassium transport.")) +
     theme_Publication() +
     theme(plot.subtitle = element_text(hjust = 0.5, size = rel(0.6)))

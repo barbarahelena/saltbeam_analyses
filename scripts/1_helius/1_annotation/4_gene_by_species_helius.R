@@ -46,7 +46,7 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-out_dir <- "results/1_helius/saltgenes_assembly_helius"
+out_dir <- "results/1_helius/1_annotation/saltgenes_assembly_helius"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 # Detector quality: scripts/detector_classes.R, which pins the annotate-scale
@@ -57,7 +57,10 @@ dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 # should use genes_unusable_for("presence"|"absence") explicitly.
 source("scripts/detector_classes.R")
 source("scripts/bin_quality.R")
-genes_excluded <- character(0)
+# Families carried by most bins add no taxonomic contrast; see the header there
+# for the cut and for the three families whose phenotype signal goes with them.
+source("scripts/omnipresent_genes.R")
+genes_excluded <- omnipresent_genes
 max_family_colours <- 50  # + "Other" = 51, pal_igv's limit
 
 bin_hq <- read_csv2(file.path(out_dir, "bin_annotation_merged.csv"), show_col_types = FALSE) %>%

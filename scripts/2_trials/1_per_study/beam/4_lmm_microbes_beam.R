@@ -112,7 +112,7 @@ all_species_cols <- setdiff(names(mp_species), "sample_id")
 species_mat      <- as.matrix(mp_species[, all_species_cols])
 
 # Per-species pseudocount: half that species' own smallest observed non-zero
-# value, rather than one constant shared across species of very different
+# value, instead of one constant shared across species of very different
 # typical abundance.
 clr_pseudo <- apply(species_mat, 2, function(x) {
     nz <- x[x > 0]
@@ -341,7 +341,7 @@ lacto_sum <- df_all %>%
     pull(lacto_sum)
 
 # Pseudocount: half the smallest observed non-zero total-Lactobacillus
-# abundance, rather than an arbitrary fixed constant.
+# abundance, not an arbitrary fixed constant.
 lacto_pseudo <- min(lacto_sum[lacto_sum > 0]) / 2
 
 df_lacto <- df_all %>%

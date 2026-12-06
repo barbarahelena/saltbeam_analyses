@@ -9,15 +9,19 @@
 #
 # This script fits the SAME aggregate test under every defensible combination of
 # those choices and reports the whole distribution, so the question becomes "how
-# much does the answer depend on what we picked" rather than "what did the
+# much does the answer depend on what we picked", not "what did the
 # chosen path give".
 #
 # Varied here (all defensible, none a straw man):
 #   abundance source   MetaPhlAn species aggregate | MetaPhlAn genus aggregate
-#   gene panel         core 18 | full 23 (adds glutathione and general stress)
+#   gene panel         core | full (adds glutathione and general stress) |
+#                      sodium-associated (the core families whose read abundance
+#                      tracks energy-adjusted FFQ sodium in the same
+#                      participants, in the direction the BacDive phenotype
+#                      predicts: betL, mrpF, mrpG)
 #   genus score        class breadth | raw family count
 #   group cut          breadth >=2/<=1 | count >=3/<=1 | top vs bottom tercile
-#   covariates         age+sex+ethnicity | age+sex | age+sex+ethnicity+BMI
+#   covariates         age+sex | age+sex+BMI
 #   prevalence floor   5% | 10% | 20%
 #   outcome            MAP | SBP | DBP
 #
@@ -64,8 +68,8 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-assembly_dir <- "results/1_helius/saltgenes_assembly_helius"
-out_dir      <- "results/1_helius/osmo_specification_curve"
+assembly_dir <- "results/1_helius/1_annotation/saltgenes_assembly_helius"
+out_dir <- cohort_out("results/1_helius/3_osmorich/osmo_specification_curve")
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 norm_genus <- function(x) str_to_lower(str_remove(str_remove(x, "_[A-Z]+$"), "^Candidatus "))
@@ -81,7 +85,7 @@ carriers <- read.csv2(file.path(assembly_dir, "saltgene_carriers_genus.csv"),
 
 abund  <- readRDS("data/HELIUS/shotgun_abundance.RDS")
 taxtab <- readRDS("data/HELIUS/shotgun_taxtable.RDS")
-clin   <- readRDS("data/HELIUS/clinicaldata_long.RDS") %>%
+clin   <- helius_clinical() %>%
     filter(timepoint == "baseline") %>%
     mutate(MAP = (SBP + 2 * DBP) / 3)
 
@@ -95,9 +99,17 @@ sp_map <- tibble(mp_species = colnames(ab)) %>%
     mutate(gen_norm = norm_genus(mp_genus),
            prevalence = colMeans(ab > 0, na.rm = TRUE)[mp_species])
 
+# The sodium panel is read from the profiling layer's diet output, so it is
+# resolved once here and the failure is loud if that script has not been run.
+sodium_panel <- sodium_associated_genes(unique(carriers$gene))
+report_sodium_panel(unique(carriers$gene))
+
 score_genera <- function(panel_choice, score_choice) {
-    genes <- if (panel_choice == "core") core_genes(unique(carriers$gene)) else
-        full_genes(unique(carriers$gene))
+    genes <- switch(panel_choice,
+                    core     = core_genes(unique(carriers$gene)),
+                    full     = full_genes(unique(carriers$gene)),
+                    sodium   = sodium_panel,
+                    stop("unknown panel: ", panel_choice))
     carriers %>%
         filter(classifiable, gene %in% genes) %>%
         group_by(taxon) %>%
@@ -115,6 +127,10 @@ assign_groups <- function(sc, cut_choice) {
     } else if (cut_choice == "count >=3 / <=1") {
         sc %>% mutate(group = case_when(score >= 3 ~ "resistant", score <= 1 ~ "sensitive",
                                         TRUE ~ "middle"))
+    } else if (cut_choice == "any / none") {
+        # The only cut a three-family panel can support, and defensible on the
+        # wider panels too: carrying any of the panel against carrying none.
+        sc %>% mutate(group = if_else(score >= 1, "resistant", "sensitive"))
     } else {
         hi <- quantile(sc$score, 2/3); lo <- quantile(sc$score, 1/3)
         sc %>% mutate(group = case_when(score >= hi ~ "resistant", score <= lo ~ "sensitive",
@@ -124,10 +140,10 @@ assign_groups <- function(sc, cut_choice) {
 
 grid <- expand_grid(
     abundance  = c("MetaPhlAn species", "MetaPhlAn genus"),
-    panel      = c("core", "full"),
+    panel      = c("core", "full", "sodium"),
     score      = c("class breadth", "raw count"),
-    cut        = c("breadth >=2 / <=1", "count >=3 / <=1", "tercile"),
-    covars     = c("age+sex+ethnicity", "age+sex", "age+sex+ethnicity+BMI"),
+    cut        = c("breadth >=2 / <=1", "count >=3 / <=1", "tercile", "any / none"),
+    covars     = c("age+sex", "age+sex+BMI"),
     prev_floor = c(0.05, 0.10, 0.20),
     outcome    = c("MAP", "SBP", "DBP")
 )
@@ -137,14 +153,17 @@ cat(sprintf("Specifications to fit: %d\n", nrow(grid)))
 # SECTION 2: FIT EVERY SPECIFICATION
 # ══════════════════════════════════════════════════════════════════════════════
 
-cov_map <- list("age+sex+ethnicity"     = c("Age", "Sex", "EthnicityTot"),
-                "age+sex"               = c("Age", "Sex"),
-                "age+sex+ethnicity+BMI" = c("Age", "Sex", "EthnicityTot", "BMI"))
+cov_map <- list("age+sex"     = c("Age", "Sex"),
+                "age+sex+BMI" = c("Age", "Sex", "BMI"))
 
 fit_spec <- function(abundance, panel, score, cut, covars, prev_floor, outcome) {
     sc <- assign_groups(score_genera(panel, score), cut)
     res_gen <- sc$gen_norm[sc$group == "resistant"]
-    if (length(res_gen) == 0) return(NULL)
+    # A cut that puts every genus on one side is not a specification of the
+    # hypothesis, it is the whole community relabelled. The narrow panels make
+    # this reachable: three families give a score of 0 or 1, and a tercile cut
+    # on that calls all 240 genera resistant.
+    if (length(res_gen) < 3 || length(res_gen) > nrow(sc) - 3) return(NULL)
 
     if (abundance == "MetaPhlAn species") {
         cols <- sp_map$mp_species[sp_map$gen_norm %in% res_gen &
@@ -174,6 +193,22 @@ specs <- grid %>%
 
 write.csv2(specs, file.path(out_dir, "specification_curve.csv"), row.names = FALSE)
 cat(sprintf("Fitted: %d specifications\n", nrow(specs)))
+
+# Which cells dropped out, so a panel that contributes few specifications is
+# visible as that and not read as a panel that agreed with the others.
+cat("\nSpecifications fitted and dropped, by panel and cut:\n")
+print(as.data.frame(grid %>%
+    left_join(specs %>% transmute(abundance, panel, score, cut, covars,
+                                  prev_floor, outcome, ok = TRUE),
+              by = c("abundance", "panel", "score", "cut", "covars",
+                     "prev_floor", "outcome")) %>%
+    group_by(panel, cut) %>%
+    summarise(fitted = sum(!is.na(ok)), dropped = sum(is.na(ok)),
+              .groups = "drop")), row.names = FALSE)
+cat(paste("The panel and cut margins below are not independent: the three-family",
+          "sodium panel can only be cut any/none, and that cut is degenerate on",
+          "the wider panels, so the sodium row and the any/none row are largely",
+          "the same specifications.\n"))
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 3: THE CURVE

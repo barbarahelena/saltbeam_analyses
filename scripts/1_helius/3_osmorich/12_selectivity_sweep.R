@@ -6,7 +6,7 @@
 # the association stronger, not weaker. This script tests that directly: the
 # aggregate exposure of script 10, refitted at every level of cut stringency.
 #
-# The aggregate design is used rather than per-species models because it stays
+# The aggregate design is used instead of per-species models because it stays
 # estimable on small groups — one exposure, one test per cut, so a group of 12
 # species is still a well-posed question.
 #
@@ -58,12 +58,12 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-assembly_dir <- "results/1_helius/saltgenes_assembly_helius"
-out_dir      <- "results/1_helius/osmo_selectivity_sweep"
+assembly_dir <- "results/1_helius/1_annotation/saltgenes_assembly_helius"
+out_dir <- cohort_out("results/1_helius/3_osmorich/osmo_selectivity_sweep")
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 detect_thr <- 0.10
-covars     <- c("Age", "Sex", "EthnicityTot")
+covars     <- c("Age", "Sex")
 outcomes   <- c("MAP", "SBP", "DBP")
 
 norm_genus <- function(x) str_to_lower(str_remove(str_remove(x, "_[A-Z]+$"), "^Candidatus "))
@@ -88,7 +88,7 @@ scores <- carriers %>%
 
 abund  <- readRDS("data/HELIUS/shotgun_abundance.RDS")
 taxtab <- readRDS("data/HELIUS/shotgun_taxtable.RDS")
-clin   <- readRDS("data/HELIUS/clinicaldata_long.RDS") %>%
+clin   <- helius_clinical() %>%
     filter(timepoint == "baseline") %>%
     mutate(MAP = (SBP + 2 * DBP) / 3)
 
@@ -175,8 +175,8 @@ p <- sweep %>%
     labs(x = "Minimum score required to be called osmoresistant (more selective to the right)",
          y = "mmHg per log10 relative abundance",
          title = "Does being more selective strengthen the association?",
-         subtitle = paste0("Aggregate abundance of the selected taxa, adjusted for age, sex ",
-                           "and ethnicity. Numbers = species in the group.\n",
+         subtitle = paste0("Aggregate abundance of the selected taxa, adjusted for age ",
+                           "and sex. Numbers = species in the group.\n",
                            "The hypothesis predicts the line moves away from zero to the ",
                            "right; a flat line at zero with a widening band does not.")) +
     theme_Publication() +

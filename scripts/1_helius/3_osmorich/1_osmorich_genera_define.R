@@ -14,7 +14,7 @@
 # score is tracking biology or assembly depth.
 #
 # Section 1: Osmo-richness scores
-# Section 2: Detection-depth and housekeeping controls
+# Section 2: Detection-depth and genome-size controls
 # Section 3: Focal set and MetaPhlAn availability
 
 library(tidyverse)
@@ -22,6 +22,7 @@ library(ggthemes)
 library(ggsci)
 
 source(file.path("scripts", "1_helius", "3_osmorich", "gene_panel.R"))
+source("scripts/genome_size_controls.R")
 
 # ── Theme ──────────────────────────────────────────────────────────────────────
 theme_Publication <- function(base_size = 14, base_family = "sans") {
@@ -52,8 +53,8 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-assembly_dir <- "results/1_helius/saltgenes_assembly_helius"
-out_dir      <- "results/1_helius/osmorich_genera"
+assembly_dir <- "results/1_helius/1_annotation/saltgenes_assembly_helius"
+out_dir      <- "results/1_helius/3_osmorich/osmorich_genera"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 top_quantile <- 0.90   # focal set = genera at or above this quantile of osmo-richness
@@ -70,8 +71,8 @@ carriers <- read.csv2(file.path(assembly_dir, "saltgene_carriers_genus.csv"),
 
 panel        <- report_panel(unique(carriers$gene))
 n_osmo_panel <- length(panel$core)
-n_hk_panel   <- n_distinct(carriers$gene[carriers$housekeeping])
-cat(sprintf("Scoring on the CORE panel: %d families + %d housekeeping controls\n",
+n_hk_panel   <- 0L   # no family is a control; see scripts/genome_size_controls.R
+cat(sprintf("Scoring on the CORE panel: %d families (no gene is a control; %d housekeeping)\n",
             n_osmo_panel, n_hk_panel))
 
 scores <- carriers %>%
@@ -104,16 +105,29 @@ cat(sprintf("Osmo-richness: median %d, IQR %d-%d, max %d\n",
 # SECTION 2: DETECTION-DEPTH AND HOUSEKEEPING CONTROLS
 # ══════════════════════════════════════════════════════════════════════════════
 
-# A genus can look rich simply because it has many well-assembled HQ bins. Two
-# checks: osmo-richness vs bin count, and osmo-richness vs housekeeping carriage
-# (which should NOT separate the focal set if the score is osmoadaptation-specific).
+# A genus can look rich simply because it has many well-assembled HQ bins, or
+# because its genomes are large enough to carry more of anything. Two checks:
+# osmo-richness against bin count, and against the genus's median
+# completeness-corrected genome size. Neither should separate the focal set if
+# the score is osmoadaptation-specific.
+#
+# The second check used to be housekeeping carriage. galE and murB are no
+# longer treated as housekeeping — they are panel genes under the
+# galE/murB/mazG osmoadaptation report — so genome size takes that role here,
+# as it does throughout (scripts/genome_size_controls.R).
+genus_gs <- read_bins_for_size() %>%
+    filter(!is.na(gs_adj), nzchar(genus)) %>%
+    group_by(genus) %>%
+    summarise(gs_adj = median(gs_adj), .groups = "drop")
+
+sc_gs   <- scores %>% left_join(genus_gs, by = "genus")
 ct_bins <- cor.test(scores$osmo_rich, log10(scores$n_bins), method = "spearman")
-ct_hk   <- cor.test(scores$osmo_rich, scores$hk_carrier, method = "spearman")
+ct_gs   <- cor.test(sc_gs$osmo_rich, sc_gs$gs_adj, method = "spearman")
 
 controls <- tibble(
-    check = c("osmo_rich vs log10(n_bins)", "osmo_rich vs housekeeping carriage"),
-    rho   = c(unname(ct_bins$estimate), unname(ct_hk$estimate)),
-    pval  = c(ct_bins$p.value, ct_hk$p.value)
+    check = c("osmo_rich vs log10(n_bins)", "osmo_rich vs genus genome size"),
+    rho   = c(unname(ct_bins$estimate), unname(ct_gs$estimate)),
+    pval  = c(ct_bins$p.value, ct_gs$p.value)
 )
 write.csv2(controls, file.path(out_dir, "osmorich_depth_controls.csv"), row.names = FALSE)
 cat("\nDetection-depth controls:\n"); print(as.data.frame(controls))
@@ -182,11 +196,18 @@ p_rank <- scores %>%
     mutate(genus = fct_reorder(genus, osmo_rich)) %>%
     ggplot(aes(x = osmo_rich, y = genus, fill = phylum)) +
     geom_col() +
-    geom_point(aes(x = hk_carrier), shape = 21, fill = "white", size = 2) +
     scale_fill_npg() +
+    # The open points used to mark housekeeping families carried. With no
+    # family flagged housekeeping that series was always zero, so the layer and
+    # its caption are gone. The subtitle now carries the control that matters:
+    # genome size, which this score is partly tracking.
     labs(x = "Osmoadaptation families carried", y = NULL, fill = NULL,
          title = "Top 40 genera by osmoadaptation gene carriage",
-         subtitle = sprintf("open points = housekeeping families carried (max %d)", n_hk_panel)) +
+         subtitle = sprintf(paste0("%d families in the scored panel, across %d classifiable genera. ",
+                                   "Carriage correlates with\ngenus genome size (Spearman %.2f, p = %.3g), ",
+                                   "so a tall bar is partly a large genome."),
+                            n_osmo_panel, nrow(scores),
+                            unname(ct_gs$estimate), ct_gs$p.value)) +
     theme_Publication()
 ggsave(file.path(out_dir, "osmorich_top_genera.pdf"), p_rank, width = 8, height = 10)
 

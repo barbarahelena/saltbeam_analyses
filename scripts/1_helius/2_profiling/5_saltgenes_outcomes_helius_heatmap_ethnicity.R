@@ -50,6 +50,9 @@ library(ggsci)
 # attribution, not on per-read precision.
 source("scripts/profile_detectors.R")
 
+# Outcome panels, their labels and the per-panel FDR.
+source("scripts/outcome_panels.R")
+
 # ── Theme ──────────────────────────────────────────────────────────────────────
 theme_Publication <- function(base_size = 14, base_family = "sans") {
     library(grid)
@@ -79,7 +82,8 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-dir.create("results/1_helius/saltgenes_helius_ethnicity", recursive = TRUE, showWarnings = FALSE)
+out_dir <- cohort_out("results/1_helius/2_profiling/saltgenes_helius_ethnicity")
+dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 outcome_display <- c(
     SBP = "SBP", DBP = "DBP", MAP = "MAP", BMI = "BMI", WHR = "WHR",
@@ -90,6 +94,13 @@ binary_set <- c("HT_BPMed", "MetSyn", "DM")
 
 # Same exclusion as 1c/3a/4 — see those scripts for why.
 exclude_genes <- c("opuAC", "opuCC", "betA", "otsA_otsB_fused")
+
+# In the nodm cohort the reported outcomes are the BP panel only: DM has no
+# cases there, and HbA1c among people selected for not being diabetic is a
+# restricted-range variable whose coefficient does not mean what the
+# full-cohort one means. See scripts/helius_cohort.R.
+outcome_display <- cohort_keep_outcomes(outcome_display)
+binary_set      <- cohort_keep_outcomes(binary_set)
 
 # Antihypertensive medication suppresses measured BP, so people on it are
 # excluded from the continuous BP outcomes specifically — not from HT_BPMed,
@@ -142,7 +153,7 @@ fit_gene_model <- function(df, gene_col, outcome, binary) {
 # ══════════════════════════════════════════════════════════════════════════════
 
 process_stratum <- function(eth_filter, eth_label, tp_filter, tp_label) {
-    clin <- readRDS("data/HELIUS/clinicaldata_long.RDS") %>%
+    clin <- helius_clinical() %>%
         filter(timepoint == tp_filter, EthnicityTot == eth_filter)
 
     genes_wide <- read_profile_counts("HELIUS", long = FALSE)
@@ -195,16 +206,11 @@ process_stratum <- function(eth_filter, eth_label, tp_filter, tp_label) {
     }
 
     res <- res %>%
-        group_by(outcome) %>%
-        mutate(qval = p.adjust(pval, method = "fdr"),
-               sig  = case_when(pval < 0.001 ~ "***", pval < 0.01 ~ "**",
-                                 pval < 0.05 ~ "*", TRUE ~ "")) %>%
-        ungroup() %>%
         mutate(ethnicity = eth_label, timepoint = tp_label) %>%
         arrange(outcome, pval)
-
-    write.csv2(res, sprintf("results/1_helius/saltgenes_helius_ethnicity/lm_%s_%s.csv", eth_label, tp_label),
-               row.names = FALSE)
+    # The FDR family is the outcome panel, so correction waits until every
+    # stratum has been fitted — see scripts/outcome_panels.R. The per-stratum
+    # CSVs are written from the corrected table.
     res
 }
 
@@ -218,9 +224,22 @@ strata <- tribble(
 
 res <- bind_rows(pmap(strata, function(eth_filter, eth_label, tp_filter, tp_label)
     process_stratum(eth_filter, eth_label, tp_filter, tp_label)
-))
+)) %>%
+    add_outcome_panel() %>%
+    panel_fdr(within = c("ethnicity", "timepoint")) %>%
+    arrange(panel, ethnicity, timepoint, pval)
 
-write.csv2(res, "results/1_helius/saltgenes_helius_ethnicity/lm_all_results.csv", row.names = FALSE)
+cat("\n=== FDR within each outcome panel, per ethnicity and visit ===\n")
+report_panel_fdr(res, within = c("ethnicity", "timepoint"))
+
+for (k in unique(paste(res$ethnicity, res$timepoint, sep = "|"))) {
+    parts <- strsplit(k, "|", fixed = TRUE)[[1]]
+    write.csv2(res %>% filter(ethnicity == parts[1], timepoint == parts[2]),
+               sprintf(file.path(out_dir, "lm_%s_%s.csv"), parts[1], parts[2]),
+               row.names = FALSE)
+}
+
+write.csv2(res, file.path(out_dir, "lm_all_results.csv"), row.names = FALSE)
 cat(sprintf("\nSaved lm_all_results.csv — %d rows total\n", nrow(res)))
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -235,49 +254,64 @@ signed_logp_cap <- 8
 
 res <- res %>%
     mutate(
-        outcome     = factor(outcome, levels = names(outcome_display)),
         timepoint   = factor(timepoint, levels = c("baseline", "follow-up")),
         ethnicity   = factor(ethnicity, levels = c("Dutch", "SAS")),
         signed_logp = pmax(pmin(sign(estimate) * -log10(pval), signed_logp_cap), -signed_logp_cap)
     )
 
-# Gene order by hierarchical clustering of the association profile across
-# all outcome x ethnicity x timepoint cells (missing cells treated as "no
-# association", 0, for clustering only — they stay blank in the heatmap).
-prof_mat <- res %>%
-    mutate(col = paste(outcome, ethnicity, timepoint, sep = "__")) %>%
-    select(gene, col, signed_logp) %>%
-    pivot_wider(names_from = col, values_from = signed_logp) %>%
-    column_to_rownames("gene") %>%
-    as.matrix()
-prof_mat[is.na(prof_mat)] <- 0
-gene_order <- rownames(prof_mat)[hclust(dist(prof_mat), method = "average")$order]
+# One figure per outcome panel. Gene order comes from hierarchical clustering
+# of the association profile across that panel's outcome x ethnicity x
+# timepoint cells (missing cells treated as "no association", 0, for
+# clustering only — they stay blank in the heatmap).
+build_heatmap <- function(res_panel, panel) {
+    if (nrow(res_panel) == 0) {
+        cat(sprintf("  %s: no cells, skipped\n", panel))
+        return(invisible(NULL))
+    }
+    prof_mat <- res_panel %>%
+        mutate(col = paste(outcome, ethnicity, timepoint, sep = "__")) %>%
+        select(gene, col, signed_logp) %>%
+        pivot_wider(names_from = col, values_from = signed_logp) %>%
+        column_to_rownames("gene") %>%
+        as.matrix()
+    prof_mat[is.na(prof_mat)] <- 0
+    gene_order <- rownames(prof_mat)[hclust(dist(prof_mat), method = "average")$order]
 
-res <- res %>% mutate(gene = factor(gene, levels = gene_order))
+    res_panel <- res_panel %>%
+        mutate(gene = factor(gene, levels = gene_order), outcome = fct_drop(outcome))
+    lim   <- max(abs(res_panel$signed_logp), na.rm = TRUE)
+    n_out <- n_distinct(res_panel$outcome)
 
-lim <- max(abs(res$signed_logp), na.rm = TRUE)
+    p <- ggplot(res_panel, aes(x = outcome, y = gene, fill = signed_logp)) +
+        geom_tile(colour = "white") +
+        panel_sig_layers(4.2) +
+        scale_fill_gradientn(
+            colours = c("#2166AC", "#F7F7F7", "#B2182B"), limits = c(-lim, lim),
+            na.value = "grey95", name = "sign(β) × -log10(p)"
+        ) +
+        scale_x_discrete(labels = panel_outcome_labels(panel)) +
+        facet_grid(ethnicity ~ timepoint) +
+        labs(x = "", y = "",
+             title = sprintf("Osmoadaptation genes vs %s — HELIUS, by ethnicity",
+                             outcome_panel_label(panel)),
+             subtitle = sprintf("y ~ x + Age within each ethnicity  |  %s",
+                                panel_fdr_legend(panel, nrow(res_panel) / 4))) +
+        theme_Publication() +
+        theme(
+            axis.text.x = element_text(angle = 45, hjust = 1),
+            panel.grid  = element_blank(),
+            legend.key.width = unit(1.2, "cm")
+        )
 
-p <- ggplot(res, aes(x = outcome, y = gene, fill = signed_logp)) +
-    geom_tile(colour = "white") +
-    geom_text(aes(label = sig), size = 2.6, vjust = 0.75, na.rm = TRUE) +
-    scale_fill_gradientn(
-        colours = c("#2166AC", "#F7F7F7", "#B2182B"), limits = c(-lim, lim),
-        na.value = "grey95", name = "sign(β) × -log10(p)"
-    ) +
-    scale_x_discrete(labels = outcome_display) +
-    facet_grid(ethnicity ~ timepoint) +
-    labs(x = "", y = "",
-         title = "Osmoadaptation gene x outcome associations — HELIUS, by ethnicity",
-         subtitle = "y ~ x + Age, within each ethnicity  |  * p<0.05   ** p<0.01   *** p<0.001") +
-    theme_Publication() +
-    theme(
-        axis.text.x = element_text(angle = 45, hjust = 1),
-        panel.grid  = element_blank(),
-        legend.key.width = unit(1.2, "cm")
-    )
+    filename <- sprintf(file.path(out_dir, "heatmap_saltgenes_%s_ethnicity.pdf"),
+                        outcome_panel_slug(panel))
+    ggsave(filename, p,
+           width = max(6, 1.3 * n_out * 2 + 2.8),
+           height = 0.4 * length(gene_order) + 3.6,
+           limitsize = FALSE, device = cairo_pdf)
+    cat(sprintf("Saved: %s\n", filename))
+    invisible(p)
+}
 
-ggsave("results/1_helius/saltgenes_helius_ethnicity/heatmap_saltgenes_outcomes_ethnicity.pdf", p,
-       width = 11, height = 0.4 * length(gene_order) + 3, limitsize = FALSE, device = cairo_pdf)
-
-cat("Saved: results/1_helius/saltgenes_helius_ethnicity/heatmap_saltgenes_outcomes_ethnicity.pdf\n")
-message("\nDone. Results written to results/1_helius/saltgenes_helius_ethnicity/")
+for (pn in outcome_panel_levels) build_heatmap(res %>% filter(panel == pn), pn)
+message(sprintf("\nDone. Results written to %s/", out_dir))

@@ -6,8 +6,7 @@
 # which is about a GROUP of taxa, not about any individual species. Stated
 # properly it needs one test.
 #
-#   primary    MAP ~ log10(aggregate abundance of osmoresistant taxa) + Age +
-#              Sex + EthnicityTot
+#   primary    MAP ~ log10(aggregate abundance of osmoresistant taxa) + Age + Sex
 #   secondary  the same on SBP and DBP, and the osmoresistant-minus-osmosensitive
 #              contrast
 #
@@ -73,12 +72,12 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-assembly_dir <- "results/1_helius/saltgenes_assembly_helius"
-out_dir      <- "results/1_helius/osmo_primary_test"
+assembly_dir <- "results/1_helius/1_annotation/saltgenes_assembly_helius"
+out_dir <- cohort_out("results/1_helius/3_osmorich/osmo_primary_test")
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 detect_thr      <- 0.10
-covars          <- c("Age", "Sex", "EthnicityTot")
+covars          <- c("Age", "Sex")
 primary_outcome <- "MAP"
 secondary_lm    <- c("SBP", "DBP")
 n_reported      <- 4          # primary + 2 secondary outcomes + 1 contrast
@@ -100,7 +99,7 @@ genus_norm <- score_genera_by_class(
 
 abund  <- readRDS("data/HELIUS/shotgun_abundance.RDS")
 taxtab <- readRDS("data/HELIUS/shotgun_taxtable.RDS")
-clin   <- readRDS("data/HELIUS/clinicaldata_long.RDS") %>%
+clin   <- helius_clinical() %>%
     filter(timepoint == "baseline") %>%
     mutate(MAP = (SBP + 2 * DBP) / 3)
 
@@ -179,7 +178,7 @@ strat <- bind_rows(
     map_dfr(unique(na.omit(dd$EthnicityTot)), function(s) {
         d <- dd %>% filter(EthnicityTot == s)
         if (nrow(d) < 50) return(NULL)
-        fit(primary_outcome, "osmoresistant", d, setdiff(covars, "EthnicityTot")) %>%
+        fit(primary_outcome, "osmoresistant", d, covars) %>%
             mutate(stratum = as.character(s), by = "ethnicity")
     }),
     map_dfr(unique(na.omit(dd$Sex)), function(s) {
@@ -211,7 +210,7 @@ p <- ggplot(plot_dat, aes(x = estimate, y = label)) +
     labs(x = "mmHg per log10 relative abundance of osmoresistant taxa", y = NULL,
          title = "The osmoadaptation hypothesis, stated as one test",
          subtitle = paste0("Aggregate abundance of taxa carrying >=2 osmoadaptation ",
-                           "mechanisms, adjusted for age, sex and ethnicity.\n",
+                           "mechanisms, adjusted for age and sex.\n",
                            "MAP is the primary outcome; strata are shown for consistency, ",
                            "not as additional tests.")) +
     theme_Publication() +

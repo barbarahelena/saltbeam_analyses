@@ -308,7 +308,7 @@ cat("Saved: gene_by_genus.pdf\n")
 
 # ── Species-level overview ─────────────────────────────────────────────────────
 # Species-level GTDB-Tk assignment is sparser than genus, so bins with a genus
-# but no species call fall back to "Genus sp." rather than being dropped.
+# but no species call fall back to "Genus sp." instead of being dropped.
 n_species_salt <- sum(!is.na(tax_salt$species))
 n_species_beam <- sum(!is.na(tax_beam$species))
 

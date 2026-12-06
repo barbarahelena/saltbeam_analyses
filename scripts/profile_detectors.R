@@ -86,6 +86,16 @@
 
 library(tidyverse)
 
+# Bin-prevalence filter applied by profile_gene_gate() below, on top of the
+# attribution gate. Two independent cuts: the gate asks whether a read belongs
+# to the family, the omnipresence list asks whether the family discriminates.
+source("scripts/omnipresent_genes.R")
+
+# Cohort switch for the HELIUS layer (SALTBEAM_HELIUS_COHORT). Sourced here so
+# every profiling script has apply_cohort() and cohort_out() available; it
+# filters nothing until a script calls them.
+source("scripts/helius_cohort.R")
+
 profile_summary_path  <- "data/refdb_v9_read_summary.tsv"
 profile_cascade_path  <- "data/refdb_v9_profile_cascade.tsv"
 profile_excluded_path <- "data/refdb_v9_profile_excluded_families.txt"
@@ -202,11 +212,32 @@ genes_unusable_for_profile <- function(use, genes = NULL,
 
 # The gate the profiling scripts call. Returns `genes` minus the families that
 # cannot support a per-gene association, and says on stdout what went and why.
+#
+# Two cuts, reported separately because they answer different questions. The
+# attribution gate drops families whose reads belong to a paralog; the
+# omnipresence list (scripts/omnipresent_genes.R) drops families carried by
+# most bins, which discriminate nothing. Set drop_omnipresent = FALSE to get
+# the pre-filter panel for a sensitivity run.
+#
+# include_paralog_mixed = TRUE keeps paralog_mixed families in (skips that
+# part of the attribution drop). Their RPM is still real panel-level
+# abundance — it just can't be attributed to one specific family within its
+# paralog group — so a summed statistic like gene_load can use it even though
+# a per-gene association test (the default use) cannot.
 profile_gene_gate <- function(genes, use = "attribution",
                               summary_path = profile_summary_path,
-                              cascade_path = profile_cascade_path) {
+                              cascade_path = profile_cascade_path,
+                              drop_omnipresent = TRUE,
+                              include_paralog_mixed = FALSE) {
     drop <- genes_unusable_for_profile(use, genes, summary_path, cascade_path)
+    if (include_paralog_mixed) {
+        d_cls <- profile_detector_table(summary_path, cascade_path)
+        paralog_mixed <- d_cls$family[d_cls$detector_class == "paralog_mixed"]
+        drop <- setdiff(drop, paralog_mixed)
+    }
     keep <- setdiff(genes, drop)
+    omni <- if (drop_omnipresent) intersect(keep, omnipresent_genes) else character(0)
+    keep <- setdiff(keep, omni)
     d <- profile_detector_table(summary_path, cascade_path) %>%
         filter(family %in% genes)
     cls <- table(factor(c(d$detector_class,
@@ -214,8 +245,14 @@ profile_gene_gate <- function(genes, use = "attribution",
     cat(sprintf("Profile detector classes (read scale, refdb v9, %d genes): %s\n",
                 length(genes),
                 paste(sprintf("%s=%d", names(cls), as.integer(cls)), collapse = ", ")))
-    cat(sprintf("Dropped %d for '%s': %s\n",
-                length(drop), use, paste(drop, collapse = ", ")))
+    cat(sprintf("Dropped %d for '%s'%s: %s\n",
+                length(drop), use,
+                if (include_paralog_mixed) " (paralog_mixed kept)" else "",
+                paste(drop, collapse = ", ")))
+    if (drop_omnipresent) {
+        cat(sprintf("Dropped %d as omnipresent across bins: %s\n",
+                    length(omni), paste(sort(omni), collapse = ", ")))
+    }
     cat(sprintf("Gene panel after the detector gate: %d\n", length(keep)))
     keep
 }
@@ -260,14 +297,48 @@ profile_sample_crosswalk <- function() {
         distinct()
 }
 
+# Three profiling-layer quantifications of the same DIAMOND+HMM calls, all
+# gene x sample, all refdb v9, for HELIUS, SALT and BEAM:
+#   rpm               raw_count * 1e6 / total_reads (profile_rpm.tsv, same
+#                      file as the long-standing profile_gene_counts.tsv —
+#                      kept for scripts that still name the latter)
+#   raw               raw read count assigned to the family (profile_raw_count.tsv)
+#   copies_per_genome raw count scaled by sample sequencing depth and the
+#                      community's average genome size, i.e. an estimate of
+#                      gene copies per bacterial cell rather than per read
+#                      (profile_copies_per_genome.tsv) — see
+#                      scripts/genome_size_controls.R for why RPM alone
+#                      conflates abundance with community genome size.
+# Never mix units in one column: a cross-family RPM comparison is already
+# invalid (see RECALL VARIES THREEFOLD above), and copies_per_genome and raw
+# add a second, independent scale underneath that.
+profile_unit_path <- function(cohort, unit) {
+    file <- switch(unit,
+        rpm               = "profile_rpm.tsv",
+        raw               = "profile_raw_count.tsv",
+        copies_per_genome = "profile_copies_per_genome.tsv",
+        stop(sprintf("Unknown profile unit '%s' — use rpm, raw or copies_per_genome", unit))
+    )
+    path <- sprintf("data/%s/%s", cohort, file)
+    if (!file.exists(path) && unit == "rpm") {
+        # Pre-unit-split cohorts only ever had profile_gene_counts.tsv (RPM).
+        path <- sprintf("data/%s/profile_gene_counts.tsv", cohort)
+    }
+    if (!file.exists(path)) {
+        stop(sprintf("No %s profile matrix for %s at %s", unit, cohort, path))
+    }
+    path
+}
+
 # Long gene x sample counts with cohort sample IDs. Errors out if the
 # crosswalk fails to resolve the matrix columns.
 read_profile_counts <- function(cohort = c("HELIUS", "SALT", "BEAM"),
-                                long = TRUE) {
+                                long = TRUE,
+                                unit = c("rpm", "raw", "copies_per_genome")) {
     cohort <- match.arg(cohort)
-    m <- read_tsv(sprintf("data/%s/profile_gene_counts.tsv", cohort),
-                  show_col_types = FALSE)
-    out <- m %>% pivot_longer(-gene, names_to = "sampleID", values_to = "rpm")
+    unit   <- match.arg(unit)
+    m <- read_tsv(profile_unit_path(cohort, unit), show_col_types = FALSE)
+    out <- m %>% pivot_longer(-gene, names_to = "sampleID", values_to = "value")
 
     if (cohort == "HELIUS" && any(str_detect(out$sampleID, "^HELIUS\\.Metagenome\\."))) {
         xw <- profile_sample_crosswalk()
@@ -281,8 +352,9 @@ read_profile_counts <- function(cohort = c("HELIUS", "SALT", "BEAM"),
         out <- out %>%
             rename(fastq = sampleID) %>%
             inner_join(xw, by = "fastq") %>%
-            select(gene, sampleID, rpm)
+            select(gene, sampleID, value)
     }
 
-    if (long) out else out %>% pivot_wider(names_from = gene, values_from = rpm)
+    out <- out %>% rename(!!unit := value)
+    if (long) out else out %>% pivot_wider(names_from = gene, values_from = !!unit)
 }

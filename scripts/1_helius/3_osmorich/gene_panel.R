@@ -1,7 +1,7 @@
 # Shared osmoadaptation gene panel definition for scripts/1_helius/3_osmorich/
 # Barbara Verhaar, bjh.verhaar@gmail.com
 #
-# Every script in this folder sources this file rather than redefining the panel
+# Every script in this folder sources this file instead of redefining the panel
 # — a deliberate departure from the "every script stands alone" convention, for
 # the same reason 1_bin_quality_taxonomy_helius.R makes one: a panel that drifted
 # between scripts would change results silently.
@@ -10,9 +10,27 @@
 # (glycine betaine, trehalose, ectoine) and ion handling (K+ transport, Na+/H+
 # antiport). Glutathione and General stress are redox and generic stress
 # responses; osmotic shock induces them, but so does much else, so a hit there
-# is not evidence about salt. galE and murB stay flagged housekeeping.
+# is not evidence about salt.
+#
+# NO GENE HERE IS A HOUSEKEEPING CONTROL.
+# galE and murB were flagged housekeeping and galE was used as the negative
+# control in the profiling layer. That was a mistake: galE, murB and mazG are
+# in this panel because the galE/murB/mazG combination is reported to induce
+# osmoadaptation, so they are exposures with a hypothesised role, not inert
+# comparators. They stay in the panel and are no longer excluded from the
+# looser definition. The control variables are now genome size and assembly
+# quality — see scripts/genome_size_controls.R.
 #
 # Classes follow 6_saltgenes_class_helius_heatmap_ethnicity.R.
+
+# Cohort switch for the HELIUS layer (SALTBEAM_HELIUS_COHORT). Sourced here so
+# every osmorich script has apply_cohort() and cohort_out() available; it
+# filters nothing until a script calls them.
+source("scripts/helius_cohort.R")
+
+# The omnipresent-gene filter is global: core_genes() and full_genes() below
+# apply it, so every osmorich script scores the same panel as the other layers.
+source("scripts/omnipresent_genes.R")
 
 gene_class_map <- tibble::tribble(
     ~gene,              ~class,                        ~core,
@@ -62,18 +80,32 @@ gene_class_map <- tibble::tribble(
     "galE",             "General stress",              FALSE
 )
 
-housekeeping_genes <- c("galE", "murB")
+# Kept as an empty vector, not deleted: several scripts and the carrier
+# catalogue still take a housekeeping set as input, and the honest value of
+# that set is none.
+housekeeping_genes <- character(0)
 
-# genes counted by the primary (core) definition, out of those actually present
-core_genes <- function(genes_available) {
-    intersect(genes_available,
-              gene_class_map$gene[gene_class_map$core &
-                                      !gene_class_map$gene %in% housekeeping_genes])
+# THE OMNIPRESENT FILTER IS APPLIED HERE, GLOBALLY.
+# It is applied in code, not inherited from whichever input file a caller
+# happens to read. Both definitions below drop the families in
+# scripts/omnipresent_genes.R, so the osmorich layer scores the same narrowed
+# panel as annotation and profiling. Pass drop_omnipresent = FALSE for a
+# sensitivity run on the unfiltered panel.
+core_genes <- function(genes_available, drop_omnipresent = TRUE) {
+    g <- intersect(genes_available,
+                   gene_class_map$gene[gene_class_map$core &
+                                           !gene_class_map$gene %in% housekeeping_genes])
+    if (drop_omnipresent) g <- setdiff(g, omnipresent_genes)
+    g
 }
 
 # the previous, looser definition — everything non-housekeeping — kept so each
 # script can report what tightening changed
-full_genes <- function(genes_available) setdiff(genes_available, housekeeping_genes)
+full_genes <- function(genes_available, drop_omnipresent = TRUE) {
+    g <- setdiff(genes_available, housekeeping_genes)
+    if (drop_omnipresent) g <- setdiff(g, omnipresent_genes)
+    g
+}
 
 report_panel <- function(genes_available) {
     cg <- core_genes(genes_available); fg <- full_genes(genes_available)
@@ -151,8 +183,8 @@ report_panel <- function(genes_available) {
 # Set SALTBEAM_OSMO_SCORE=signed to subtract them as a sensitivity analysis.
 #
 # Cuts, from Youden's J on measured NaCl tolerance:
-#   positive mode  J peaks at >=3 (0.235); sensitive <=1 leaves 2 as the
-#                  excluded middle
+#   positive mode  refitted on the HELIUS score distribution (see osmo_cuts);
+#                  the Youden cut of >=3 does not transfer across scales
 #   signed mode    J peaks at >=2 (0.312, with >=3 at 0.310); sensitive <=0,
 #                  which the signed scale can afford because a genome scores
 #                  <=0 by carrying negative markers, not by carrying nothing
@@ -169,9 +201,32 @@ osmo_score_mode <- function() {
     m
 }
 
+# THE POSITIVE-MODE CUT WAS REFITTED, AND WHY.
+# Youden's J on the reference genomes still peaks at >=3 (J = 0.235, against
+# 0.212 at >=4 and 0.177 at >=2), so the old cut is right for the data it was
+# fitted on. It does not transfer to HELIUS, because the two scores live on
+# different scales:
+#
+#   BacDive genomes   score 0-5, 65% at >=3   (per-genome gene presence)
+#   HELIUS genera     score 0-3, 76% at 0     (>=50% of a genus's HQ bins)
+#
+# The genus score needs a family in at least half a genus's bins, and gut
+# genera carry fewer of these families than a halophile-weighted reference set,
+# so >=3 selected 2 of 240 genera and <=1 selected 221. That left
+# 6_osmoresistant_taxa_bp.R with no contrast to compute among the taxa abundant
+# enough to test.
+#
+# Refitted on the HELIUS distribution so both arms are populated:
+#   resistant  >=2   19 genera
+#   sensitive   =0   183 genera
+#   middle       1   38 genera
+#
+# This is a cut chosen on the exposure's own distribution, not on measured
+# tolerance, so it carries none of the phenotype calibration the old one did.
+# Script 11's specification curve varies the cut for exactly this reason.
 osmo_cuts <- function(mode = osmo_score_mode()) {
     if (mode == "signed") list(resistant = 2, sensitive = 0)
-    else                  list(resistant = 3, sensitive = 1)
+    else                  list(resistant = 2, sensitive = 0)
 }
 
 # 95th percentile of partial rho across 1,000 unconstrained random panels.
@@ -183,12 +238,19 @@ phenotype_null_threshold <- function(path = phenotype_null_path) {
 
 # Core panel families that clear the null, with their phenotype sign and class.
 gene_phenotype_sign <- function(ranking_path = phenotype_ranking_path,
-                                null_path = phenotype_null_path) {
+                                null_path = phenotype_null_path,
+                                drop_omnipresent = TRUE) {
     p95 <- phenotype_null_threshold(null_path)
+    # The omnipresent filter applies here too, so the scored panel is the same
+    # set core_genes() returns. It costs three families that clear the null —
+    # trkA +0.31, trkH +0.25 and mscL -0.18, the last being one of only two
+    # negative phenotype markers — so the surviving panel is positives-heavy by
+    # construction, and the signed mode has only kdpA left to subtract.
+    keep <- gene_class_map %>% dplyr::filter(core)
+    if (drop_omnipresent) keep <- keep %>% dplyr::filter(!gene %in% omnipresent_genes)
     utils::read.delim(ranking_path, stringsAsFactors = FALSE) %>%
         dplyr::transmute(gene = family, rho = rho_given_baselines) %>%
-        dplyr::inner_join(gene_class_map %>% dplyr::filter(core) %>%
-                              dplyr::select(gene, class), by = "gene") %>%
+        dplyr::inner_join(keep %>% dplyr::select(gene, class), by = "gene") %>%
         dplyr::mutate(sign = dplyr::case_when(rho >  p95 ~ "pos",
                                               rho < -p95 ~ "neg",
                                               TRUE       ~ "none"))
@@ -205,6 +267,73 @@ report_phenotype_panel <- function(genes_available = NULL) {
     cat(sprintf("  dropped as uninformative: %s\n",
                 paste(s$gene[s$sign == "none"], collapse = ", ")))
     invisible(s)
+}
+
+# ── Restricting the panel to families that track dietary sodium ───────────────
+# A third way to choose which families count, beside "core" and "phenotype-
+# signed": keep only the families whose read abundance moves with sodium intake
+# in these same participants. The estimates come from
+# 7_saltgenes_diet_helius_baseline.R, which regresses log RPM on energy-adjusted
+# FFQ sodium (mg/1000 kcal) with age, sex, ethnicity, BMI and total energy.
+#
+# require_sign_agreement keeps a family only when its sodium direction matches
+# its phenotype sign: a positive phenotype marker has to go UP with sodium and a
+# negative one DOWN. Without that, kdpA and mscL enter on a positive sodium
+# slope while the BacDive phenotype scores both negative, and ectB enters on a
+# negative slope while the phenotype scores it positive.
+#
+# The set is small. Of the 22 families the phenotype score uses, 13 appear in
+# the read panel at all (the other 9 are gated out or below the prevalence
+# floor), 6 reach nominal p < 0.05, 3 of those agree in sign, and 1 (kdpA)
+# survives FDR. Scores built on it run 0-1, so a cut written for the full panel
+# leaves one arm empty; callers pass their own.
+diet_results_path <-
+    "results/1_helius/2_profiling/saltgenes_diet_helius_baseline/lm_diet_saltgenes_all_results.csv"
+
+sodium_associated_genes <- function(genes_available = NULL,
+                                    alpha = 0.05,
+                                    p_col = c("pval", "qval"),
+                                    require_sign_agreement = TRUE,
+                                    which_model = "adjusted",
+                                    path = diet_results_path) {
+    p_col <- match.arg(p_col)
+    if (!file.exists(path)) {
+        stop(sprintf(paste("No diet results at %s — run",
+                           "scripts/1_helius/2_profiling/7_saltgenes_diet_helius_baseline.R",
+                           "first; the sodium panel is defined from its output."), path))
+    }
+    sod <- utils::read.csv2(path, stringsAsFactors = FALSE)
+    sod <- sod[sod$exposure == "sodium_d" & sod$outcome_type == "gene" &
+                   sod$model == which_model, ]
+    if (nrow(sod) == 0) stop("No sodium_d gene rows in the diet results")
+    sod$estimate <- as.numeric(sod$estimate)
+    sod$pval     <- as.numeric(sod$pval)
+    sod$qval     <- as.numeric(sod$qval)
+
+    out <- gene_phenotype_sign() %>%
+        dplyr::filter(sign != "none") %>%
+        dplyr::inner_join(sod[, c("gene", "estimate", "pval", "qval")],
+                          by = "gene")
+    out <- out[out[[p_col]] < alpha, ]
+    if (require_sign_agreement) {
+        out <- out %>% dplyr::filter((sign == "pos" & estimate > 0) |
+                                         (sign == "neg" & estimate < 0))
+    }
+    g <- out$gene
+    if (!is.null(genes_available)) g <- intersect(g, genes_available)
+    g
+}
+
+report_sodium_panel <- function(genes_available = NULL, ...) {
+    s <- gene_phenotype_sign() %>% dplyr::filter(sign != "none")
+    nom  <- sodium_associated_genes(genes_available, require_sign_agreement = FALSE, ...)
+    agr  <- sodium_associated_genes(genes_available, require_sign_agreement = TRUE, ...)
+    cat(sprintf("Sodium-associated panel: %d of %d phenotype-scored families reach the cut, %d agree in sign\n",
+                length(nom), nrow(s), length(agr)))
+    cat(sprintf("  kept: %s\n", paste(sort(agr), collapse = ", ")))
+    cat(sprintf("  dropped for disagreeing in sign: %s\n",
+                paste(sort(setdiff(nom, agr)), collapse = ", ")))
+    invisible(agr)
 }
 
 score_genera_by_class <- function(carrier_csv) {

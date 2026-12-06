@@ -9,7 +9,7 @@
 # Species-rank name matching keeps only the named, prevalent species, so the
 # surviving set skews osmo-rich and a rich-versus-poor contrast is not available.
 # Richness therefore enters as a continuous second-stage predictor instead:
-#   stage 1  per species, y ~ log10(abundance) + Age + Sex + EthnicityTot
+#   stage 1  per species, y ~ log10(abundance) + Age + Sex
 #   stage 2  estimate ~ osmo_richness, inverse-variance weighted
 #   stage 2b the same with a genus fixed effect, which restricts the slope to
 #            within-genus contrasts and so cannot be driven by genus confounding
@@ -56,12 +56,12 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-assembly_dir <- "results/1_helius/saltgenes_assembly_helius"
-out_dir      <- "results/1_helius/osmorich_species_bp"
+assembly_dir <- "results/1_helius/1_annotation/saltgenes_assembly_helius"
+out_dir <- cohort_out("results/1_helius/3_osmorich/osmorich_species_bp")
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 detect_thr   <- 0.10
-covars       <- c("Age", "Sex", "EthnicityTot")
+covars       <- c("Age", "Sex")
 outcomes_lm  <- c("SBP", "DBP", "MAP")
 outcomes_bin <- c("HT_BPMed")
 
@@ -94,7 +94,7 @@ sp_scores <- carriers %>%
 cat(sprintf("Classifiable catalogue species: %d (%.0f%% sp<digits> placeholders)\n",
             nrow(sp_scores), 100 * mean(sp_scores$placeholder)))
 
-clin <- readRDS("data/HELIUS/clinicaldata_long.RDS") %>%
+clin <- helius_clinical() %>%
     filter(timepoint == "baseline") %>%
     mutate(MAP = (SBP + 2 * DBP) / 3)
 

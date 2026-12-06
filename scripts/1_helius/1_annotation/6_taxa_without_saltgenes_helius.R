@@ -12,7 +12,7 @@
 
 library(tidyverse)
 
-out_dir <- "results/1_helius/saltgenes_assembly_helius"
+out_dir <- "results/1_helius/1_annotation/saltgenes_assembly_helius"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
 # Detector quality: scripts/detector_classes.R, which pins the annotate-scale
@@ -23,10 +23,24 @@ dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 # should use genes_unusable_for("presence"|"absence") explicitly.
 source("scripts/detector_classes.R")
 source("scripts/bin_quality.R")
+source("scripts/omnipresent_genes.R")
 # This script asks which taxa carry NONE of the core genes, so it is an absence
 # claim: a family whose cutoff sits above some of its own true positives can
 # manufacture a false "without". Only absence-safe families may contribute.
-genes_excluded <- genes_unusable_for("absence")
+#
+# The omnipresent families go too, which makes this a strictly harder test: the
+# families most bins carry are the ones that kept a taxon off the "without"
+# list, so dropping them can only lengthen it. Read the result as "carries none
+# of the discriminating genes", not "carries no salt gene at all".
+#
+# ONE GENE DOES ALL OF IT. The absence-safe gate already removed every
+# omnipresent family except ktrA, so ktrA alone is the difference between the
+# two versions of this result: genera without a core gene go 88/333 to 191/333
+# and species 219/720 to 413/720. ktrA sits at 0.53 bin prevalence in 190
+# genera and is absence_safe only as an upper bound (paralogs inflate it), so
+# neither count is the more honest one on its own — the pair brackets how much
+# of the "without" claim rests on a single paralog-prone detector.
+genes_excluded <- union(genes_unusable_for("absence"), omnipresent_genes)
 
 bin_hq <- read_csv2(file.path(out_dir, "bin_annotation_merged.csv"), show_col_types = FALSE) %>%
     filter_bin_quality()
@@ -74,4 +88,4 @@ cat(sprintf("  Species: %d / %d have no core salt gene in any of their assemblie
 cat("Saved: genera_without_salt_genes.csv, species_without_salt_genes.csv\n")
 
 message("\nDone. All outputs written to ", out_dir, "/")
-message("Continue with scripts/1_helius/1_annotation/7_saltgenes_systems_helius.R.")
+message("Continue with scripts/1_helius/1_annotation/8_gene_taxonomic_breadth_helius.R.")

@@ -10,14 +10,14 @@
 #
 # Same inputs and summaries as scripts/1_helius/1_annotation/3_gene_by_genus_helius.R
 # (Section 2, all genera) and 4_gene_by_species_helius.R, but with every
-# classified species rather than the top 30. Rows are ordered by Ward's D
+# classified species, not just the top 30. Rows are ordered by Ward's D
 # clustering on the per-gene-scaled profile; families beyond the 50 most
 # common are bucketed as "Other".
 
 library(tidyverse)
 library(jsonlite)
 
-out_dir <- "results/1_helius/saltgenes_assembly_helius"
+out_dir <- "results/1_helius/1_annotation/saltgenes_assembly_helius"
 max_family_colours <- 50
 
 # Detector quality: scripts/detector_classes.R, which pins the annotate-scale
@@ -28,7 +28,10 @@ max_family_colours <- 50
 # should use genes_unusable_for("presence"|"absence") explicitly.
 source("scripts/detector_classes.R")
 source("scripts/bin_quality.R")
-genes_excluded <- character(0)
+# Families carried by most bins add no taxonomic contrast; see the header there
+# for the cut and for the three families whose phenotype signal goes with them.
+source("scripts/omnipresent_genes.R")
+genes_excluded <- omnipresent_genes
 
 bin_hq <- read_csv2(file.path(out_dir, "bin_annotation_merged.csv"), show_col_types = FALSE) %>%
     filter_bin_quality()

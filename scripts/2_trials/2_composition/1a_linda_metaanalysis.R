@@ -3,7 +3,7 @@
 #
 # Combines the independently-run LinDA differential abundance results from
 # BEAM (placebo, V4 vs V2) and SALT-3 (all participants, HSD vs LSD) via
-# metafor::rma() per species. Two-stage (rather than one pooled LinDA call
+# metafor::rma() per species. Two-stage (not one pooled LinDA call
 # across both studies) because LinDA's bias correction is computed within
 # each study's own feature matrix — pooling raw feature tables across
 # studies would conflate two different compositional bias corrections.
@@ -279,7 +279,7 @@ all_species_cols_merged <- setdiff(names(mp_species_merged), "sample_id")
 species_mat_merged <- as.matrix(mp_species_merged[, all_species_cols_merged])
 
 # Per-species pseudocount: half that species' own smallest observed non-zero
-# value, rather than one constant shared across species of very different
+# value, instead of one constant shared across species of very different
 # typical abundance.
 clr_pseudo <- apply(species_mat_merged, 2, function(x) {
     nz <- x[x > 0]

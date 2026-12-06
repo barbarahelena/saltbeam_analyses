@@ -25,7 +25,7 @@ library(ggsci)
 
 # log10(relative abundance + pseudocount), per species independently. The
 # pseudocount itself is per-species too: half that species' own smallest
-# observed non-zero abundance, rather than one constant shared across
+# observed non-zero abundance, instead of one constant shared across
 # species of very different typical abundance.
 log_transform_wide <- function(wide_df, id_col) {
     species_cols <- setdiff(names(wide_df), id_col)

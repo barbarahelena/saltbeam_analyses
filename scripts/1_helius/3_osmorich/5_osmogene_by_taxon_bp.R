@@ -10,7 +10,7 @@
 # Unit: a (gene, taxon) pair. Among participants carrying the taxon, strains
 # differ in whether they carry that gene, so the exposure is that binary
 # contrast with the taxon held fixed.
-#   stage 1  y ~ carries_gene + Age + Sex + EthnicityTot + n_bins
+#   stage 1  y ~ carries_gene + Age + Sex + n_bins
 #   stage 2  per gene, pool its taxon-specific effects and test Cochran's Q
 #
 # Stage 2 is the point: heterogeneity IS the question. A gene whose effect is
@@ -60,11 +60,18 @@ theme_Publication <- function(base_size = 14, base_family = "sans") {
         )
 }
 
-assembly_dir <- "results/1_helius/saltgenes_assembly_helius"
-out_dir      <- "results/1_helius/osmogene_by_taxon_bp"
+assembly_dir <- "results/1_helius/1_annotation/saltgenes_assembly_helius"
+# Cohort switch (SALTBEAM_HELIUS_COHORT); sourced here because out_dir is set
+# before this script's other shared files are loaded.
+source("scripts/helius_cohort.R")
+
+out_dir <- cohort_out("results/1_helius/3_osmorich/osmogene_by_taxon_bp")
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
-housekeeping_genes <- c("galE", "murB")
+# Empty: galE, murB and mazG are panel genes under the galE/murB/mazG
+# osmoadaptation report, not housekeeping controls. Controls are quantities
+# now — see scripts/genome_size_controls.R.
+housekeeping_genes <- character(0)
 
 # Class map as in 6_saltgenes_class_helius_heatmap_ethnicity.R, restricted to
 # the families these runs emit. `core` marks the classes that are specifically
@@ -101,7 +108,7 @@ gene_class_map <- tribble(
 )
 min_carriers       <- 40
 min_each_side      <- 10
-covars             <- c("Age", "Sex", "EthnicityTot")
+covars             <- c("Age", "Sex")
 tech_covar         <- "n_bins"
 outcomes_lm        <- c("SBP", "DBP", "MAP")
 outcomes_bin       <- c("HT_BPMed")
@@ -137,7 +144,7 @@ depth <- map_dfr(1:3, function(b)
     mutate(bin_id = str_remove(bin, "[.]fa$")) %>%
     filter(!str_detect(bin, "Unbinned"))
 
-clin <- readRDS("data/HELIUS/clinicaldata_long.RDS") %>%
+clin <- helius_clinical() %>%
     filter(timepoint == "baseline") %>%
     mutate(MAP = (SBP + 2 * DBP) / 3)
 

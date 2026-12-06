@@ -1,7 +1,7 @@
 # Osmoadaptation gene abundance: baseline vs follow-up — HELIUS
 # Barbara Verhaar, bjh.verhaar@gmail.com
 #
-# Question: within participants who were sequenced at both visits (~9 years
+# Question: within participants who were sequenced at both visits (a median 6.3 years
 # apart), how stable is each osmoadaptation gene's abundance over time? A
 # gene whose baseline and follow-up abundance correlate strongly reflects a
 # consistent, host/strain-level trait; a gene with no correlation suggests
@@ -62,7 +62,7 @@ fmt_p <- function(p) {
     format(round(p, 3), nsmall = 3)
 }
 
-dir.create("results/1_helius/saltgenes_helius", recursive = TRUE, showWarnings = FALSE)
+dir.create("results/1_helius/2_profiling/saltgenes_helius", recursive = TRUE, showWarnings = FALSE)
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 1 — LOAD, MATCH & FILTER (same as 1_saltgenes_outcomes_helius.R)
@@ -166,7 +166,7 @@ cat(sprintf("Modelled genes: %d / %d\n", nrow(res), length(gene_keep)))
 cat(sprintf("Significant (p < 0.05): %d | (q < 0.05): %d\n",
             sum(res$pval < 0.05, na.rm = TRUE), sum(res$qval < 0.05, na.rm = TRUE)))
 
-write.csv2(res, "results/1_helius/saltgenes_helius/baseline_followup_correlations.csv",
+write.csv2(res, "results/1_helius/2_profiling/saltgenes_helius/baseline_followup_correlations.csv",
            row.names = FALSE)
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -211,8 +211,8 @@ arrange_and_save <- function(plist, filename) {
 if (nrow(res) > 0) {
     plist <- lapply(seq_len(nrow(res)), function(i)
         make_scatter(df, res$gene[i], res$rho[i], res$pval[i], res$n[i]))
-    arrange_and_save(plist, "results/1_helius/saltgenes_helius/plots_baseline_followup_correlation.pdf")
+    arrange_and_save(plist, "results/1_helius/2_profiling/saltgenes_helius/plots_baseline_followup_correlation.pdf")
     cat(sprintf("Plotted %d genes\n", nrow(res)))
 }
 
-message("\nDone. Results written to results/1_helius/saltgenes_helius/")
+message("\nDone. Results written to results/1_helius/2_profiling/saltgenes_helius/")
