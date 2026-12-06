@@ -81,23 +81,25 @@ min_informative      <- 5    # genera with both a carrier and a non-carrier bin
 # ══════════════════════════════════════════════════════════════════════════════
 
 # Detector quality: scripts/detector_classes.R, which pins the annotate-scale
-# benchmark to the refdb version that built annotate_gene_counts.tsv (v9).
+# benchmark to the refdb version that built the counts: v11 for SALT-3 and
+# BEAM, read as the 31 units v11 reports (read_annotate_units()).
 # No family is dropped — the old F1 gate read
 # the PER-READ benchmark, the wrong scale for annotate, and cut 19 of 43 families
 # asymmetrically across mechanism classes. Callers that make a directional claim
 # should use genes_unusable_for("presence"|"absence") explicitly.
 source("scripts/detector_classes.R")
+use_annotate_refdb("v11")
 genes_excluded <- character(0)
 
-read_gene_assembly <- function(path, study_name) {
-    read_tsv(path, show_col_types = FALSE) %>%
+read_gene_assembly <- function(cohort, study_name) {
+    read_annotate_units(cohort) %>%
         pivot_longer(-gene, names_to = "bin_id", values_to = "value") %>%
         filter(!gene %in% genes_excluded) %>%
         mutate(study = study_name, present = value > 0)
 }
 
-df_long <- bind_rows(read_gene_assembly("data/SALT/annotate_gene_counts.tsv", "SALT3"),
-                     read_gene_assembly("data/BEAM/annotate_gene_counts.tsv", "BEAM"))
+df_long <- bind_rows(read_gene_assembly("SALT", "SALT3"),
+                     read_gene_assembly("BEAM", "BEAM"))
 
 core_genes <- setdiff(unique(df_long$gene), c("galE", "murB"))
 

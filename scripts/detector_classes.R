@@ -16,8 +16,17 @@
 # manifest read below. The read scale has its own rule now, in
 # scripts/profile_detectors.R, on v9's own read benchmark.
 #
-# REFDB VERSION. annotate_gene_counts.tsv is built with refdb v9, so the
-# manifest here is v9 (copied from the release at
+# REFDB VERSION, PER COHORT. The manifest has to match the release that built
+# the counts. HELIUS's annotate_gene_counts.tsv is still refdb v9 (default
+# below). SALT-3 and BEAM were re-annotated with refdb v11 on 2026-12-06
+# (annotate_unit_*.tsv); trial scripts call use_annotate_refdb("v11") and read
+# with read_annotate_units(), which keeps only the 31 units v11's annotation
+# report levels report (data/refdb_v11_annotate_report_levels.tsv) — 30 genes
+# and opu_permease (opuAB + opuBB + opuCB as one unit, since v11 cannot tell
+# those permeases apart on full proteins either). A group unit has no manifest
+# row; detector_table() gives it class "paralog_group".
+#
+# The v9 history: the manifest here was v9 (copied from the release at
 # osmo_refdb/releases/v9/hmms/cutoff_manifest.tsv). Reading a v8 manifest
 # against v9 counts silently mislabels families: v9 moved cutoffs and greatly
 # enlarged the paralog negative sets, so ktrB went 4.0% -> 52.5% and opuCA
@@ -86,7 +95,23 @@
 
 library(tidyverse)
 
-detector_manifest_path <- "data/refdb_v9_cutoff_manifest.tsv"
+detector_manifest_paths <- c(v9  = "data/refdb_v9_cutoff_manifest.tsv",
+                             v11 = "data/refdb_v11_cutoff_manifest.tsv")
+annotate_levels_paths   <- c(v11 = "data/refdb_v11_annotate_report_levels.tsv")
+
+# Default: v9, for the HELIUS annotation layer. Every helper below takes
+# `path = detector_manifest_path`, so switching the global switches them all.
+detector_manifest_path <- detector_manifest_paths[["v9"]]
+annotate_refdb_version <- "v9"
+
+use_annotate_refdb <- function(version) {
+    stopifnot(version %in% names(detector_manifest_paths))
+    assign("detector_manifest_path", detector_manifest_paths[[version]], envir = globalenv())
+    assign("annotate_refdb_version", version, envir = globalenv())
+    cat(sprintf("Annotation detector manifest: refdb %s (%s)\n",
+                version, detector_manifest_paths[[version]]))
+    invisible(version)
+}
 
 # ══════════════════════════════════════════════════════════════════════════════
 # Section 1: Manifest-derived detector classification
@@ -95,6 +120,13 @@ detector_manifest_path <- "data/refdb_v9_cutoff_manifest.tsv"
 # One row per family, with the two prevalence-independent flags, the decomposed
 # operating characteristics where F1 permits, and a direction-aware class.
 detector_table <- function(path = detector_manifest_path) {
+    groups <- tibble(family = character(), members = character())
+    lv_path <- annotate_levels_paths[names(detector_manifest_paths)[detector_manifest_paths == path]]
+    if (length(lv_path) == 1 && !is.na(lv_path)) {
+        groups <- read_tsv(lv_path, comment = "#", show_col_types = FALSE) %>%
+            filter(report_level == "group") %>%
+            transmute(family = unit, members)
+    }
     read_tsv(path, show_col_types = FALSE) %>%
         mutate(
             # Were curated negatives (paralogs) ever scored for this family?
@@ -150,7 +182,11 @@ detector_table <- function(path = detector_manifest_path) {
                min_positive_score, max_negative_score,
                specificity_tested, recall_complete, negatives_pass,
                min_pr_bound, recall_at_cutoff, precision_at_cutoff,
-               detector_class, prevalence_bias)
+               detector_class, prevalence_bias) %>%
+        # A group unit is present when any member is: its paralog confusion
+        # is inside the unit by construction, so it is reported as a group.
+        bind_rows(groups %>% transmute(family, detector_class = "paralog_group",
+                                       prevalence_bias = paste("group-level:", members)))
 }
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -233,4 +269,34 @@ per_genome_sensitivity <- function(gene, completeness,
 # the count of distinct species (1215 in the HELIUS HQ set), not 12965.
 zero_observation_upper_bound <- function(n_surveyed, sens, alpha = 0.05) {
     (1 - alpha^(1 / n_surveyed)) / sens
+}
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Section 3: Reading the v11 unit-level annotation (SALT-3, BEAM)
+# ══════════════════════════════════════════════════════════════════════════════
+
+# Wide unit x bin matrix (first column `gene`, so callers written for
+# annotate_gene_counts.tsv work unchanged), reported units only. Errors if the
+# matrix and the release disagree on which units carry values.
+#   value = "copies_per_kb" (same unit as the old annotate_gene_counts.tsv) or
+#           "raw_count" (copies per bin)
+read_annotate_units <- function(cohort = c("SALT", "BEAM"),
+                                value = c("copies_per_kb", "raw_count")) {
+    cohort <- match.arg(cohort)
+    value  <- match.arg(value)
+    m <- read_tsv(sprintf("data/%s/annotate_unit_%s.tsv", cohort, value),
+                  show_col_types = FALSE) %>%
+        rename(gene = unit)
+    reported <- read_tsv(annotate_levels_paths[["v11"]], comment = "#",
+                         show_col_types = FALSE) %>%
+        filter(report_level != "none") %>% pull(unit)
+    has_value <- m$gene[rowSums(!is.na(select(m, -gene))) > 0]
+    if (!setequal(has_value, reported)) {
+        stop(sprintf("%s annotation and v11 report levels disagree. Values but not reported: %s. Reported but empty: %s",
+                     cohort, paste(setdiff(has_value, reported), collapse = ", "),
+                     paste(setdiff(reported, has_value), collapse = ", ")))
+    }
+    out <- m %>% filter(gene %in% reported)
+    if (anyNA(select(out, -gene))) stop(sprintf("%s annotation: NA in a reported unit", cohort))
+    out
 }
