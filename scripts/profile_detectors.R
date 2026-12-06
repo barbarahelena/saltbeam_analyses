@@ -5,90 +5,66 @@
 # script sources this file instead of redefining the rule, for the same reason:
 # a gate that drifted between scripts would change results silently.
 #
-# SCALE. This file benchmarks osmotool PROFILE: DIAMOND blastx of simulated
-# 150 bp reads against the reference database, then a DIAMOND+HMM cascade.
-# Nothing here transfers to the annotation layer, which scores whole Prodigal
-# proteins at the GA cutoff — use scripts/detector_classes.R there.
+# SCALE. This file benchmarks osmotool PROFILE: a nucleotide gene-catalog
+# lookup first, then DIAMOND blastx of the reads the catalog cannot settle,
+# with an HMM second opinion on the cascaded families. Nothing here transfers
+# to the annotation layer, which scores whole Prodigal proteins at the GA
+# cutoff — use scripts/detector_classes.R there.
 #
-# UNIT. profile mode has no gene lengths, so the matrix is RPM, not RPKM
-# (osmotool quantifier.compute_rpm: raw_count * 1e6 / total_reads). Script
-# headers that call it "RPKM-like" are describing the formula shape.
+# REFDB VERSION. The profile matrices for all three cohorts are refdb v11
+# (osmo_refdb/releases/v11, run delivered 2026-12-06). The previous v9
+# matrices are in data/<cohort>/archive/. v11 decides per reporting unit
+# whether a short read can call it (data/refdb_v11_profile_report_levels.tsv:
+# F1 with every cross-family read counted as a false positive, >= 0.5 in
+# >= 90% of 1000 bootstraps). 22 of 44 families are reported as genes; no
+# family is reported as a paralog group in this release.
 #
-# REFDB VERSION. All three cohorts' profile_gene_counts.tsv are refdb v9:
-# teaA is present and otsA, murB, mrpC, trkH, ktrB and ktrD are absent, which
-# is exactly v9's profile_excluded_families list. murB leaving the panel means
-# the profiling layer has no second housekeeping gene; galE is the only one
-# left, and see scripts/1_helius/3_osmorich/gene_panel.R on whether galE
-# qualifies as one.
+# UNIT. RPM: raw_count * 1e6 / reads processed. The run capped processing at
+# 10M reads per sample, so the denominator is min(depth, 10M) — about a
+# quarter of the v9 denominator, and v11 RPM sits about 4x higher than v9 for
+# the same read share. Within a family across samples, the only comparison
+# the profiling scripts make, a constant scale is irrelevant.
 #
-# TWO ERROR CHANNELS, AND THE CASCADE ONLY CLOSES ONE
-# v9's summary.tsv splits a family's false-positive reads into
+# STATUS. Every unit in the matrix has one:
+#   reported      raw_count and RPM given; the only units the scripts use
+#   catalog_only  NA in the matrix; a catalog count exists in
+#                 profile_read_sources.tsv but sees only catalogued strains,
+#                 so the layer does not use it (betB, mrpA, mscS, proP, proX)
+#   excluded      NA in the matrix; the release says nothing about the unit
+# read_profile_matrix() keeps reported units only and errors if a unit marked
+# reported in the release is missing or all NA in the matrix.
 #
-#   fp        reads from the family's OWN hard negatives — proteins carrying
-#             its Pfam domain but not the gene (betL vs betT/caiT)
-#   fp_cross  reads that truly belong to ANOTHER family in the panel
+# THE GATE. Two independent cuts:
+#   attribution   the release's report level (reported units only), then the
+#                 v11 cross_share cut on top: more than one read in twenty
+#                 attributed to the family belongs to another panel family.
+#                 On v11 no reported unit crosses it (highest mrpB 0.049,
+#                 gshF 0.033), so the cut is kept as a guard for later
+#                 releases and does no work now. Override with
+#                 SALTBEAM_MAX_CROSS_SHARE for a sensitivity run.
+#   omnipresence  scripts/omnipresent_genes.R: families carried by most bins
+#                 discriminate nothing.
 #
-# so precision = tp/(tp+fp) and precision_panel = tp/(tp+fp+fp_cross).
+# Precision is read off the production path: the diamond_cascade benchmark
+# row, which equals the diamond row for families without the cascade. v11
+# measures it directly, so the realised precision of cascaded families (ectB
+# 0.89, teaA 0.86, betA 0.55, trkA 0.96) is known.
 #
-# production profile runs a cascade: a DIAMOND call on a flagged family is
-# kept only if the read also clears a short-read-calibrated HMM bit score for
-# that same family. Per 11_compute_metrics.build_profile_cascade_config, the
-# check asks only whether the read scores against the HMM of the family
-# DIAMOND called, so it rejects reads that are not that gene at all and it
-# does NOT reject a close paralog's read, which carries the same domain and
-# clears the threshold. The cascade closes the fp channel and leaves fp_cross
-# open. Every family whose precision fell below the cascade threshold is
-# flagged, so the fp channel is addressed panel-wide; fp_cross is not
-# addressed anywhere.
-#
-# The cascade's effect on this cohort is large and measurable: betA's HELIUS
-# median went 73.7 -> 0.054 RPM from v8 to v9 (Spearman 0.20 across the 950
-# shared cells), gshA 2.93 -> 0.073, opuAC to all zeros. Those are the
-# families the fp channel flagged. The release does not measure post-cascade
-# precision, so cascade_burden below reports how much the HMM check has to
-# remove, and the realised level after it is unverified.
-#
-# SO THE GATE IS ON ATTRIBUTION, NOT ON PRECISION
-# The old rule dropped families with per-read DIAMOND precision < 0.7. It
-# dropped betA, betB, ectB, mscS, proP and proX — all fp-channel problems the
-# cascade now closes — and it kept ktrA, opuBA, opuBB, opuCA and opuCB, where
-# 9-42% of the reads belong to a different family in the same paralog group
-# and no stage of the pipeline can separate them. Precision says how clean a
-# number is; cross_share says whether the number belongs to the family at
-# all. Only the second is a reason to refuse the family a row in a per-gene
-# association test, so that is what the gate uses.
-#
-# CROSS_SHARE CUT. max_cross_share = 0.05: more than one read in twenty
-# attributed to the family belongs to a different panel family. The panel
-# falls either side of it with some room — ktrB 0.071, ktrA 0.130, opuBA
-# 0.225, opuCB 0.263, opuBB 0.422 above; mrpB 0.048, opuBC 0.036, opuAB
-# 0.035, proX 0.034 below — so mrpB is the one near-miss and the 0.03-0.05
-# band is the only place the cut does work. Override with
-# SALTBEAM_MAX_CROSS_SHARE for a sensitivity run.
-#
-# fp_cross is a share of the benchmark's own read mix, so it inherits that
-# mix's sampling: a family benchmarked alongside a large paralog read set
-# looks worse than one benchmarked alongside a small one. It is the right
-# quantity for ranking families within this panel and it is not a rate that
-# transfers to another panel.
-#
-# RECALL VARIES THREEFOLD, SO NEVER COMPARE RPM BETWEEN FAMILIES
-# Per-read recall runs from 0.26 (opuBC) to 0.96 (kdpA), and it is the clean
-# detectors that are least sensitive — mrpB 0.43, mrpG 0.50, mrpE 0.57, cspA
-# 0.65, ectA 0.67, ectC 0.67. A family's RPM is its true abundance scaled by
+# RECALL VARIES ALMOST TWOFOLD, SO NEVER COMPARE RPM BETWEEN FAMILIES
+# Post-cascade recall runs from 0.49 (mrpG) to 0.95 (kdpA), and the clean
+# detectors are the least sensitive: mrpG 0.49, mrpB 0.53, mrpF 0.54, ectB
+# 0.54, mrpE 0.55, ectA 0.66. A family's RPM is its true abundance scaled by
 # its own recall, so "mrpG is half as abundant as kdpA" is a statement about
-# the detectors. Within one family across samples the scaling cancels, which
-# is the comparison the profiling scripts actually make.
+# the detectors. Within one family across samples the scaling cancels.
 #
-# Section 1: v9 read-scale detector classification
+# Section 1: v11 read-scale detector classification
 # Section 2: Helpers for callers
 # Section 3: Loading the count matrices
 
 library(tidyverse)
 
 # Bin-prevalence filter applied by profile_gene_gate() below, on top of the
-# attribution gate. Two independent cuts: the gate asks whether a read belongs
-# to the family, the omnipresence list asks whether the family discriminates.
+# attribution gate.
 source("scripts/omnipresent_genes.R")
 
 # Cohort switch for the HELIUS layer (SALTBEAM_HELIUS_COHORT). Sourced here so
@@ -96,9 +72,10 @@ source("scripts/omnipresent_genes.R")
 # filters nothing until a script calls them.
 source("scripts/helius_cohort.R")
 
-profile_summary_path  <- "data/refdb_v9_read_summary.tsv"
-profile_cascade_path  <- "data/refdb_v9_profile_cascade.tsv"
-profile_excluded_path <- "data/refdb_v9_profile_excluded_families.txt"
+profile_refdb_version  <- "v11"
+profile_summary_path   <- "data/refdb_v11_read_summary.tsv"
+profile_cascade_path   <- "data/refdb_v11_profile_cascade.tsv"
+profile_levels_path    <- "data/refdb_v11_profile_report_levels.tsv"
 
 # Reads SALTBEAM_MAX_CROSS_SHARE, defaults to 0.05.
 max_cross_share <- function() {
@@ -109,57 +86,86 @@ max_cross_share <- function() {
     v
 }
 
+# The release's per-unit decision. Its header lines start with '#'.
+profile_report_levels <- function(levels_path = profile_levels_path) {
+    read_tsv(levels_path, comment = "#", show_col_types = FALSE) %>%
+        select(unit, report_level, members, catalog_reported, f1_all,
+               level_support, reason, reason_detail)
+}
+
+# Units the release reports. Groups would be listed under their unit name;
+# v11 has none.
+profile_reported_units <- function(levels_path = profile_levels_path) {
+    profile_report_levels(levels_path) %>%
+        filter(report_level != "none") %>%
+        pull(unit)
+}
+
 # ══════════════════════════════════════════════════════════════════════════════
-# Section 1: v9 read-scale detector classification
+# Section 1: v11 read-scale detector classification
 # ══════════════════════════════════════════════════════════════════════════════
 
-# One row per benchmarked family, DIAMOND rows only — the HMM rows describe
-# hmmsearch run alone, which is not what profile does.
+# One row per benchmarked family. Precision, recall and cross_share come from
+# the diamond_cascade rows (what profile runs); cascade_burden and the
+# pre-cascade floor from the plain diamond rows.
 profile_detector_table <- function(summary_path = profile_summary_path,
                                    cascade_path = profile_cascade_path,
+                                   levels_path  = profile_levels_path,
                                    cut = max_cross_share()) {
-    casc <- read_tsv(cascade_path, show_col_types = FALSE) %>%
+    casc <- read_tsv(cascade_path, comment = "#", show_col_types = FALSE) %>%
         select(family, needs_cascade_check, hmm_short_read_threshold)
+    lev <- profile_report_levels(levels_path) %>%
+        select(family = unit, report_level, catalog_reported)
 
-    read_tsv(summary_path, show_col_types = FALSE) %>%
+    s <- read_tsv(summary_path, comment = "#", show_col_types = FALSE)
+    pre <- s %>%
         filter(method == "diamond") %>%
+        select(family, precision_precascade = precision,
+               floor_rpm_precascade = background_fp_per_million)
+
+    s %>%
+        filter(method == "diamond_cascade") %>%
+        left_join(pre, by = "family") %>%
         left_join(casc, by = "family") %>%
+        left_join(lev, by = "family") %>%
         mutate(
             # Share of this family's calls that belong to another panel family.
-            # The cascade cannot remove these.
             cross_share = fp_cross / (tp + fp + fp_cross),
 
             cascaded = !is.na(needs_cascade_check) & needs_cascade_check == "yes",
 
-            # Fraction of DIAMOND's own-negative calls the HMM check has to
-            # remove. 0 for a family that never needed the cascade.
-            cascade_burden = if_else(cascaded, 1 - precision, 0),
+            # Fraction of DIAMOND's own-negative calls the HMM check removes.
+            cascade_burden = if_else(cascaded, 1 - precision_precascade, 0),
 
             # Expected RPM in a sample containing none of the family, from
-            # calls on the shared random bacterial background. Depth cancels:
-            # both this and the matrix are per million reads. DIAMOND-only, so
-            # it overstates the floor for every cascaded family.
-            floor_rpm_precascade = background_fp_per_million,
+            # calls on the shared random bacterial background, after the
+            # cascade. Depth cancels: both this and the matrix are per million.
+            floor_rpm = background_fp_per_million,
 
+            # not_reported       -> the release gives no count (report_level none)
             # paralog_mixed      -> the number mixes families in paralog_group
             # cascade_dependent  -> attributable, level rests on the HMM check
             # clean              -> attributable, no own-negative problem
             detector_class = case_when(
-                cross_share >= cut ~ "paralog_mixed",
-                cascaded           ~ "cascade_dependent",
-                TRUE               ~ "clean"
+                is.na(report_level) | report_level == "none" ~ "not_reported",
+                cross_share >= cut                           ~ "paralog_mixed",
+                cascaded                                     ~ "cascade_dependent",
+                TRUE                                         ~ "clean"
             ),
 
             abundance_reading = case_when(
+                detector_class == "not_reported" ~
+                    "no count in this release",
                 detector_class == "paralog_mixed" ~
                     "group-level only (co-varies with paralog_group)",
                 detector_class == "cascade_dependent" ~
-                    "within-family across samples; absolute level unverified",
+                    "within-family across samples; level rests on the HMM check",
                 TRUE ~ "within-family across samples"
             )
         ) %>%
-        select(family, tp, fp, fp_cross, precision, precision_panel, recall,
-               cross_share, cascaded, hmm_short_read_threshold, cascade_burden,
+        select(family, report_level, tp, fp, fp_cross, precision,
+               precision_precascade, precision_panel, recall, cross_share,
+               cascaded, hmm_short_read_threshold, cascade_burden, floor_rpm,
                floor_rpm_precascade, hard_negative_fp_per_million,
                paralog_group, detector_class, abundance_reading)
 }
@@ -169,15 +175,14 @@ profile_detector_table <- function(summary_path = profile_summary_path,
 # ══════════════════════════════════════════════════════════════════════════════
 
 # Attach the classification to any gene-level table, dropping nothing. Families
-# with no v9 benchmark row (the two fused entries) come back class
-# "uncalibrated" with a warning.
+# with no v11 benchmark row come back class "uncalibrated" with a warning.
 annotate_profile_class <- function(df, gene_col = "gene",
                                    summary_path = profile_summary_path,
                                    cascade_path = profile_cascade_path) {
     d <- profile_detector_table(summary_path, cascade_path) %>%
-        select(family, detector_class, abundance_reading, precision,
-               precision_panel, recall, cross_share, cascade_burden,
-               paralog_group, floor_rpm_precascade)
+        select(family, report_level, detector_class, abundance_reading,
+               precision, precision_panel, recall, cross_share, cascade_burden,
+               paralog_group, floor_rpm, floor_rpm_precascade)
     out <- df %>%
         left_join(d, by = setNames("family", gene_col)) %>%
         mutate(detector_class = replace_na(detector_class, "uncalibrated"),
@@ -185,15 +190,16 @@ annotate_profile_class <- function(df, gene_col = "gene",
                                               "not benchmarked at read scale"))
     missing <- setdiff(unique(df[[gene_col]]), d$family)
     if (length(missing) > 0) {
-        warning(sprintf("No v9 read-scale benchmark row, class uncalibrated: %s",
-                        paste(sort(missing), collapse = ", ")))
+        warning(sprintf("No %s read-scale benchmark row, class uncalibrated: %s",
+                        profile_refdb_version, paste(sort(missing), collapse = ", ")))
     }
     out
 }
 
 # Families that cannot carry the stated use.
 #   "attribution" — a per-gene association test, where a hit has to belong to
-#                   that gene: drops paralog_mixed and anything unbenchmarked
+#                   that gene: drops not_reported, paralog_mixed and anything
+#                   unbenchmarked
 #   "level"       — a statement about absolute abundance or a comparison
 #                   between families: drops everything except clean
 genes_unusable_for_profile <- function(use, genes = NULL,
@@ -202,7 +208,7 @@ genes_unusable_for_profile <- function(use, genes = NULL,
     stopifnot(use %in% c("attribution", "level"))
     d <- profile_detector_table(summary_path, cascade_path)
     bad <- if (use == "attribution") {
-        d$family[d$detector_class == "paralog_mixed"]
+        d$family[d$detector_class %in% c("not_reported", "paralog_mixed")]
     } else {
         d$family[d$detector_class != "clean"]
     }
@@ -213,37 +219,31 @@ genes_unusable_for_profile <- function(use, genes = NULL,
 # The gate the profiling scripts call. Returns `genes` minus the families that
 # cannot support a per-gene association, and says on stdout what went and why.
 #
-# Two cuts, reported separately because they answer different questions. The
-# attribution gate drops families whose reads belong to a paralog; the
-# omnipresence list (scripts/omnipresent_genes.R) drops families carried by
-# most bins, which discriminate nothing. Set drop_omnipresent = FALSE to get
-# the pre-filter panel for a sensitivity run.
-#
-# include_paralog_mixed = TRUE keeps paralog_mixed families in (skips that
-# part of the attribution drop). Their RPM is still real panel-level
-# abundance — it just can't be attributed to one specific family within its
-# paralog group — so a summed statistic like gene_load can use it even though
-# a per-gene association test (the default use) cannot.
+# drop_omnipresent = FALSE gives the pre-filter panel for a sensitivity run.
+# include_paralog_mixed = TRUE keeps paralog_mixed families in: their RPM is
+# real panel-level abundance that cannot be attributed to one family, so a
+# summed statistic like gene_load can use it where a per-gene test cannot.
+# not_reported families are dropped either way; the matrix holds no count for
+# them.
 profile_gene_gate <- function(genes, use = "attribution",
                               summary_path = profile_summary_path,
                               cascade_path = profile_cascade_path,
                               drop_omnipresent = TRUE,
                               include_paralog_mixed = FALSE) {
     drop <- genes_unusable_for_profile(use, genes, summary_path, cascade_path)
+    d_cls <- profile_detector_table(summary_path, cascade_path)
     if (include_paralog_mixed) {
-        d_cls <- profile_detector_table(summary_path, cascade_path)
         paralog_mixed <- d_cls$family[d_cls$detector_class == "paralog_mixed"]
         drop <- setdiff(drop, paralog_mixed)
     }
     keep <- setdiff(genes, drop)
     omni <- if (drop_omnipresent) intersect(keep, omnipresent_genes) else character(0)
     keep <- setdiff(keep, omni)
-    d <- profile_detector_table(summary_path, cascade_path) %>%
-        filter(family %in% genes)
+    d <- d_cls %>% filter(family %in% genes)
     cls <- table(factor(c(d$detector_class,
                           rep("uncalibrated", length(setdiff(genes, d$family))))))
-    cat(sprintf("Profile detector classes (read scale, refdb v9, %d genes): %s\n",
-                length(genes),
+    cat(sprintf("Profile detector classes (read scale, refdb %s, %d genes): %s\n",
+                profile_refdb_version, length(genes),
                 paste(sprintf("%s=%d", names(cls), as.integer(cls)), collapse = ", ")))
     cat(sprintf("Dropped %d for '%s'%s: %s\n",
                 length(drop), use,
@@ -264,8 +264,8 @@ report_profile_detector_classes <- function(genes = NULL,
     d <- profile_detector_table(summary_path, cascade_path)
     if (!is.null(genes)) d <- d %>% filter(family %in% genes)
     cls <- table(d$detector_class)
-    cat(sprintf("Profile detector classes (read scale, refdb v9, %d families): %s\n",
-                nrow(d),
+    cat(sprintf("Profile detector classes (read scale, refdb %s, %d families): %s\n",
+                profile_refdb_version, nrow(d),
                 paste(sprintf("%s=%d", names(cls), as.integer(cls)), collapse = ", ")))
     mixed <- d %>% filter(detector_class == "paralog_mixed") %>% arrange(desc(cross_share))
     if (nrow(mixed) > 0) {
@@ -280,15 +280,13 @@ report_profile_detector_classes <- function(genes = NULL,
 # Section 3: Loading the count matrices
 # ══════════════════════════════════════════════════════════════════════════════
 
-# HELIUS's v9 profile run named its columns after the fastq basenames
-# (HELIUS.Metagenome.100018.Fecal.BA.NA) where the cohort tables and the v8
-# matrix use the samplesheet sample column (HELIBA_100018). The overlap with
+# HELIUS's profile runs name columns after the fastq basenames
+# (HELIUS.Metagenome.100018.Fecal.BA.NA) where the cohort tables use the
+# samplesheet sample column (HELIBA_100018). The overlap with
 # clinicaldata_long.RDS is zero, so an inner_join on the raw matrix returns no
 # rows and every downstream model silently fits on nothing. The samplesheets
-# hold the authoritative crosswalk, since they pair both names on one line.
-#
-# SALT and BEAM were run with the samplesheet names already, so their matrices
-# need no crosswalk; `cohort` picks which applies.
+# hold the crosswalk, since they pair both names on one line. SALT and BEAM
+# were run with the samplesheet names already.
 profile_sample_crosswalk <- function() {
     map_dfr(1:3, ~read_csv(sprintf("data/HELIUS/samplesheet_%d.csv", .x),
                            show_col_types = FALSE)) %>%
@@ -297,48 +295,64 @@ profile_sample_crosswalk <- function() {
         distinct()
 }
 
-# Three profiling-layer quantifications of the same DIAMOND+HMM calls, all
-# gene x sample, all refdb v9, for HELIUS, SALT and BEAM:
-#   rpm               raw_count * 1e6 / total_reads (profile_rpm.tsv, same
-#                      file as the long-standing profile_gene_counts.tsv —
-#                      kept for scripts that still name the latter)
-#   raw               raw read count assigned to the family (profile_raw_count.tsv)
-#   copies_per_genome raw count scaled by sample sequencing depth and the
-#                      community's average genome size, i.e. an estimate of
-#                      gene copies per bacterial cell rather than per read
-#                      (profile_copies_per_genome.tsv) — see
-#                      scripts/genome_size_controls.R for why RPM alone
-#                      conflates abundance with community genome size.
-# Never mix units in one column: a cross-family RPM comparison is already
-# invalid (see RECALL VARIES THREEFOLD above), and copies_per_genome and raw
-# add a second, independent scale underneath that.
+# Two quantifications of the same calls, unit x sample, refdb v11:
+#   rpm  raw_count * 1e6 / reads processed (profile_unit_rpm.tsv)
+#   raw  read count assigned to the unit, catalog + translated
+#        (profile_unit_raw_count.tsv)
+# The v11 release ships no marker set, so there is no copies_per_genome
+# matrix; the v9 one in data/<cohort>/archive/ is a different run and is not
+# mixed in.
 profile_unit_path <- function(cohort, unit) {
     file <- switch(unit,
-        rpm               = "profile_rpm.tsv",
-        raw               = "profile_raw_count.tsv",
-        copies_per_genome = "profile_copies_per_genome.tsv",
-        stop(sprintf("Unknown profile unit '%s' — use rpm, raw or copies_per_genome", unit))
+        rpm  = "profile_unit_rpm.tsv",
+        raw  = "profile_unit_raw_count.tsv",
+        copies_per_genome = stop(paste0(
+            "copies_per_genome is not in the refdb v11 profile run (no marker ",
+            "set); use rpm or raw")),
+        stop(sprintf("Unknown profile unit '%s' — use rpm or raw", unit))
     )
     path <- sprintf("data/%s/%s", cohort, file)
-    if (!file.exists(path) && unit == "rpm") {
-        # Pre-unit-split cohorts only ever had profile_gene_counts.tsv (RPM).
-        path <- sprintf("data/%s/profile_gene_counts.tsv", cohort)
-    }
     if (!file.exists(path)) {
         stop(sprintf("No %s profile matrix for %s at %s", unit, cohort, path))
     }
     path
 }
 
+# Wide matrix, one row per reported unit, first column `gene`, columns named as
+# in the run (fastq basenames for HELIUS). Errors if the matrix and the release
+# disagree on which units carry a count.
+read_profile_matrix <- function(cohort = c("HELIUS", "SALT", "BEAM"),
+                                unit = c("rpm", "raw")) {
+    cohort <- match.arg(cohort)
+    unit   <- match.arg(unit)
+    m <- read_tsv(profile_unit_path(cohort, unit), show_col_types = FALSE) %>%
+        rename(gene = unit)
+    reported <- profile_reported_units()
+    has_count <- m$gene[rowSums(!is.na(select(m, -gene))) > 0]
+    if (!setequal(has_count, reported)) {
+        stop(sprintf(paste0("%s %s matrix and refdb %s report levels disagree. ",
+                            "Count but not reported: %s. Reported but no count: %s"),
+                     cohort, unit, profile_refdb_version,
+                     paste(setdiff(has_count, reported), collapse = ", "),
+                     paste(setdiff(reported, has_count), collapse = ", ")))
+    }
+    out <- m %>% filter(gene %in% reported)
+    n_na <- sum(is.na(select(out, -gene)))
+    if (n_na > 0) {
+        stop(sprintf("%s %s matrix: %d NA cells in reported units", cohort, unit, n_na))
+    }
+    out
+}
+
 # Long gene x sample counts with cohort sample IDs. Errors out if the
 # crosswalk fails to resolve the matrix columns.
 read_profile_counts <- function(cohort = c("HELIUS", "SALT", "BEAM"),
                                 long = TRUE,
-                                unit = c("rpm", "raw", "copies_per_genome")) {
+                                unit = c("rpm", "raw")) {
     cohort <- match.arg(cohort)
     unit   <- match.arg(unit)
-    m <- read_tsv(profile_unit_path(cohort, unit), show_col_types = FALSE)
-    out <- m %>% pivot_longer(-gene, names_to = "sampleID", values_to = "value")
+    out <- read_profile_matrix(cohort, unit) %>%
+        pivot_longer(-gene, names_to = "sampleID", values_to = "value")
 
     if (cohort == "HELIUS" && any(str_detect(out$sampleID, "^HELIUS\\.Metagenome\\."))) {
         xw <- profile_sample_crosswalk()
@@ -357,4 +371,14 @@ read_profile_counts <- function(cohort = c("HELIUS", "SALT", "BEAM"),
 
     out <- out %>% rename(!!unit := value)
     if (long) out else out %>% pivot_wider(names_from = gene, values_from = !!unit)
+}
+
+# sample_id x gene wide table for the trial cohorts (SALT, BEAM), the shape the
+# trial profiling scripts work in.
+read_trial_profile <- function(cohort = c("SALT", "BEAM"), unit = c("rpm", "raw")) {
+    cohort <- match.arg(cohort)
+    unit   <- match.arg(unit)
+    read_profile_matrix(cohort, unit) %>%
+        pivot_longer(-gene, names_to = "sample_id", values_to = "value") %>%
+        pivot_wider(names_from = gene, values_from = value)
 }

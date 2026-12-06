@@ -96,9 +96,7 @@ urine <- readRDS("data/BEAM/lab_results.RDS") %>%
            urine_creat_24h = UrineCreat  * Volume / 1000,
            urine_na_creat  = UrineSodium / UrineCreat)
 
-genes_wide <- read_tsv("data/BEAM/profile_gene_counts.tsv", show_col_types = FALSE) %>%
-    pivot_longer(-gene, names_to = "sample_id", values_to = "value") %>%
-    pivot_wider(names_from = gene, values_from = value) %>%
+genes_wide <- read_trial_profile("BEAM") %>%
     filter(str_ends(sample_id, "_V2")) %>%
     mutate(ID = str_remove(sample_id, "_V2$"))
 gene_cols_all <- profile_gene_gate(setdiff(names(genes_wide), c("sample_id", "ID")))

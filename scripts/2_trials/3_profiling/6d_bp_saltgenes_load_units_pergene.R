@@ -1,14 +1,19 @@
-# Osmoadaptation genes (individually) vs blood pressure, across the three profiling units — SALT-3 + BEAM baseline
+# Osmoadaptation genes (individually) vs blood pressure, across the profiling units — SALT-3 + BEAM baseline
 # Barbara Verhaar, bjh.verhaar@gmail.com
 #
 # Question: same as 6c_bp_saltgenes_load_units.R, but per gene instead of the
-# summed gene_load — for each of the 29 panel genes, is its baseline
+# summed gene_load — for each panel gene, is its baseline
 # (low-salt) abundance correlated with baseline BP, and is that correlation
-# sensitive to which of the three profiling quantifications is used?
-#   rpm                raw_count * 1e6 / total_reads
+# sensitive to which profiling quantification is used?
+#   rpm                raw_count * 1e6 / reads processed
 #   raw                raw assigned read count, no normalisation
-#   copies_per_genome  raw count scaled to estimated gene copies per cell
-#                      (see scripts/genome_size_controls.R)
+#   (copies_per_genome was a third unit; the refdb v11 profile run ships no
+#   marker set, so that arm is gone until a run with markers.)
+#
+# Under v11 the run processed at most 10M reads per sample, so raw = 10 x RPM
+# in every sample at or above the cap: all 44 SALT samples, 946/952 HELIUS,
+# 46/63 BEAM. The raw arm therefore differs from RPM only through the
+# shallower samples, and a raw/RPM agreement is weak evidence on its own.
 #
 # Design: one row per participant x gene x unit —
 #   gene_abundance = log10(value + pseudocount), pseudocount = half the
@@ -25,7 +30,7 @@
 # comparable gene-by-gene and unit-by-unit.
 #
 # FDR is applied within each (unit, outcome) combination, across the panel
-# genes — i.e. the multiple-testing family is "which of the ~25 genes show a
+# genes — i.e. the multiple-testing family is "which of the panel genes show a
 # BP association", separately for each unit/outcome pair (this is already the
 # finest sensible grouping: each heatmap row is one gene, so correcting per
 # outcome column, as done here, never pools across more outcomes than are
@@ -43,7 +48,7 @@ source("scripts/profile_detectors.R")
 out_dir <- "results/2_trials/combined/bp_saltgenes_load_units_pergene"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
-units <- c("rpm", "raw", "copies_per_genome")
+units <- c("rpm", "raw")
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 1 — SAMPLE / CONDITION METADATA (POOLED ACROSS STUDIES)
@@ -53,15 +58,10 @@ beam_placebo <- readRDS("data/BEAM/demographics_BEAM.RDS") %>%
     filter(Treatment_group == "Placebo") %>%
     pull(ID)
 
-read_gene_profile <- function(path) {
-    read_tsv(path, show_col_types = FALSE) %>%
-        pivot_longer(-gene, names_to = "sample_id", values_to = "value") %>%
-        pivot_wider(names_from = gene, values_from = value)
-}
 
 # Gene panel derived once (same gene names regardless of unit).
-genes_salt_rpm <- read_gene_profile(profile_unit_path("SALT", "rpm"))
-genes_beam_rpm <- read_gene_profile(profile_unit_path("BEAM", "rpm"))
+genes_salt_rpm <- read_trial_profile("SALT", "rpm")
+genes_beam_rpm <- read_trial_profile("BEAM", "rpm")
 df_genes_rpm   <- bind_rows(genes_salt_rpm, genes_beam_rpm)
 gene_cols_all  <- profile_gene_gate(setdiff(names(df_genes_rpm), "sample_id"),
                                     include_paralog_mixed = TRUE)
@@ -113,8 +113,8 @@ cat(sprintf("Sex known for %d / %d baseline participants (%s)\n",
             paste(names(table(baseline_meta$sex)), table(baseline_meta$sex), sep = "=", collapse = ", ")))
 
 # ── Gene prevalence filter — within pooled baseline samples ────────────────────
-# Fixed once from RPM (presence/absence is unit-invariant), reused for raw and
-# copies_per_genome so all three units test exactly the same gene set.
+# Fixed once from RPM (presence/absence is unit-invariant), reused for raw so
+# both units test exactly the same gene set.
 mat_rpm_baseline <- df_genes_rpm %>%
     filter(sample_id %in% baseline_meta$sample_id) %>%
     select(all_of(c("sample_id", gene_cols_all))) %>%
@@ -130,8 +130,8 @@ cat(sprintf("Genes passing detection filter (>=%.0f%% of pooled baseline samples
 
 # ── Build per-gene abundance (long: participant x gene x unit) ────────────────
 build_gene_abundance <- function(unit) {
-    genes_salt <- read_gene_profile(profile_unit_path("SALT", unit))
-    genes_beam <- read_gene_profile(profile_unit_path("BEAM", unit))
+    genes_salt <- read_trial_profile("SALT", unit)
+    genes_beam <- read_trial_profile("BEAM", unit)
     mat_full   <- bind_rows(genes_salt, genes_beam) %>% column_to_rownames("sample_id")
 
     mat <- mat_full[baseline_meta$sample_id, gene_keep]

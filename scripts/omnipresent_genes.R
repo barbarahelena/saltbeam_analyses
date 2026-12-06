@@ -18,10 +18,10 @@
 #   annotation  genes_excluded in scripts 3, 4, 5, 6, 8, 9, 10
 #   profiling   profile_gene_gate() in scripts/profile_detectors.R, so every
 #               caller of that gate drops them without its own edit
-# Five of the twelve were already unavailable to profiling before this filter:
-# murB, trkH and ktrB are absent from the v9 profile matrix, and ktrA and opuBA
-# are paralog_mixed. The filter removes galE, mscL, trkA, mazG, mscS, cspA and
-# gor from that layer.
+# Eight of the twelve were already unavailable to profiling before this filter:
+# the refdb v11 profile run reports no count for murB, galE, mazG, cspA, mscS,
+# trkH, ktrB or opuBA. The filter removes gor, ktrA, mscL and trkA from that
+# layer.
 #
 # CONSEQUENCES CALLERS HAVE TO HANDLE
 # Three classes in gene_class_map lose every member: General stress (cspA,

@@ -1,30 +1,35 @@
-# Osmoadaptation gene load vs blood pressure, across the three profiling units — HELIUS
+# Osmoadaptation gene load vs blood pressure, across the profiling units — HELIUS
 # Barbara Verhaar, bjh.verhaar@gmail.com
 #
 # Question: 2a/2b_bp_saltgenes_load_helius_*.R build gene_load from RPM alone.
 # RPM is copies per cell divided by reads per cell, so it is diluted by both a
 # bigger community genome size and sequencing depth — neither of which is the
 # biology the panel is meant to capture. This script asks whether the BP
-# correlation survives when the same sum is built from two other
-# quantifications of the same DIAMOND+HMM calls:
-#   rpm                raw_count * 1e6 / total_reads  (the existing metric)
+# correlation survives when the same sum is built from another
+# quantifications of the same profile calls:
+#   rpm                raw_count * 1e6 / reads processed  (the existing metric)
 #   raw                raw assigned read count, no normalisation at all
-#   copies_per_genome  raw count scaled to estimated gene copies per cell
-#                      (see scripts/genome_size_controls.R)
+#   (copies_per_genome was a third unit; the refdb v11 profile run ships no
+#   marker set, so that arm is gone until a run with markers.)
+#
+# Under v11 the run processed at most 10M reads per sample, so raw = 10 x RPM
+# in every sample at or above the cap: all 44 SALT samples, 946/952 HELIUS,
+# 46/63 BEAM. The raw arm therefore differs from RPM only through the
+# shallower samples, and a raw/RPM agreement is weak evidence on its own.
 # A correlation that only shows up in one unit is a normalisation artefact,
 # not a biological one.
 #
-# Design: one row per participant, three parallel builds of
+# Design: one row per participant, parallel builds of
 #   gene_load     = log10(summed abundance across the gene panel + pseudocount)
 # correlated (Pearson) against BP — no covariate adjustment, unlike the lm()
 # models in 2a/2b, since the question here is the bivariate association's
 # sensitivity to the unit, not a confounder-adjusted effect size.
 #
 # gene_richness (count of distinct genes detected, >0) is NOT repeated per
-# unit: detection is 0/0 under any positive rescaling (raw, rpm and
-# copies_per_genome are all zero exactly where the read count is zero), so
+# unit: detection is 0/0 under any positive rescaling (raw and rpm
+# are both zero exactly where the read count is zero), so
 # richness and its BP correlation are mathematically identical across units —
-# plotting it three times would just repeat the same number. It is computed
+# plotting it per unit would just repeat the same number. It is computed
 # once (from the raw counts) and reported/plotted on its own.
 #
 # Run over all 3 x 2 = 6 combinations of:
@@ -37,7 +42,7 @@
 #
 # Gene panel: same detector gate as 2a/2b (profile_gene_gate, omnipresence-
 # only, paralog_mixed kept in), derived once from the gene names and reused
-# for all three units so the three builds sum exactly the same families. The
+# for every unit so the builds sum exactly the same families. The
 # gate itself does not depend on cohort or timepoint.
 #
 # Outcomes: SBP, DBP, MAP (continuous, antihypertensive users excluded);
@@ -58,7 +63,7 @@ fmt_p <- function(p) {
     format(round(p, 3), nsmall = 3)
 }
 
-units <- c("rpm", "raw", "copies_per_genome")
+units <- c("rpm", "raw")
 
 # Gene panel derived once from the gene names in the matrix (identical gene
 # set across units, cohorts and timepoints — only the values and the sample
@@ -120,7 +125,7 @@ build_gene_load <- function(unit, clin) {
         )
 }
 
-# ── Build gene_richness once (unit-invariant: raw/rpm/copies_per_genome share
+# ── Build gene_richness once (unit-invariant: raw/rpm share
 # the same zero pattern, so detection — and therefore richness — does not
 # depend on which one is used). Built from raw counts, arbitrarily. ──────────
 build_gene_richness <- function(clin) {
@@ -190,7 +195,7 @@ run_one <- function(cohort, tp) {
     ))
     is_binary <- c(SBP = FALSE, DBP = FALSE, MAP = FALSE, HT_BPMed = TRUE)[names(bp_outcomes)]
 
-    # ── gene_load: three units, correlated separately, FDR within unit ────────
+    # ── gene_load: per unit, correlated separately, FDR within unit ────────
     df_units <- bind_rows(lapply(units, build_gene_load, clin = clin)) %>%
         mutate(unit = factor(unit, levels = units))
 

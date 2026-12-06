@@ -82,14 +82,9 @@ beam_placebo <- readRDS("data/BEAM/demographics_BEAM.RDS") %>%
     filter(Treatment_group == "Placebo") %>%
     pull(ID)
 
-read_gene_profile <- function(path) {
-    read_tsv(path, show_col_types = FALSE) %>%
-        pivot_longer(-gene, names_to = "sample_id", values_to = "value") %>%
-        pivot_wider(names_from = gene, values_from = value)
-}
 
-genes_salt <- read_gene_profile("data/SALT/profile_gene_counts.tsv")
-genes_beam <- read_gene_profile("data/BEAM/profile_gene_counts.tsv")
+genes_salt <- read_trial_profile("SALT")
+genes_beam <- read_trial_profile("BEAM")
 
 df_genes      <- bind_rows(genes_salt, genes_beam)
 gene_cols_all <- profile_gene_gate(setdiff(names(df_genes), "sample_id"))

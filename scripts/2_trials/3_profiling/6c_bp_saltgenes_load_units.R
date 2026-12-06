@@ -1,16 +1,21 @@
-# Osmoadaptation gene load vs blood pressure, across the three profiling units — SALT-3 + BEAM baseline
+# Osmoadaptation gene load vs blood pressure, across the profiling units — SALT-3 + BEAM baseline
 # Barbara Verhaar, bjh.verhaar@gmail.com
 #
 # Question: same as 2c_bp_saltgenes_load_units_helius.R, for the trial cohorts.
-# 6_bp_saltgenes_load.R builds gene_load from RPM alone (profile_gene_counts.tsv)
+# 6_bp_saltgenes_load.R builds gene_load from RPM alone
 # and regresses delta-BP (high-salt minus low-salt) on it. This script asks
 # whether the plain cross-sectional correlation between baseline (low-salt)
-# gene load and baseline BP is sensitive to which of the three profiling
-# quantifications the load is built from:
-#   rpm                raw_count * 1e6 / total_reads
+# gene load and baseline BP is sensitive to which profiling
+# quantification the load is built from:
+#   rpm                raw_count * 1e6 / reads processed
 #   raw                raw assigned read count, no normalisation
-#   copies_per_genome  raw count scaled to estimated gene copies per cell
-#                      (see scripts/genome_size_controls.R)
+#   (copies_per_genome was a third unit; the refdb v11 profile run ships no
+#   marker set, so that arm is gone until a run with markers.)
+#
+# Under v11 the run processed at most 10M reads per sample, so raw = 10 x RPM
+# in every sample at or above the cap: all 44 SALT samples, 946/952 HELIUS,
+# 46/63 BEAM. The raw arm therefore differs from RPM only through the
+# shallower samples, and a raw/RPM agreement is weak evidence on its own.
 #
 # Design: one row per participant (SALT-3 all diagnosis groups — Healthy/CKD/
 # DKD, kept pooled for power — + BEAM Placebo, low-salt / baseline visit
@@ -24,16 +29,15 @@
 # 6_bp_saltgenes_load.R for the adjusted delta-BP models).
 #
 # gene_richness (count of distinct genes detected, >0) is NOT repeated per
-# unit: detection is 0/0 under any positive rescaling (raw, rpm and
-# copies_per_genome are all zero exactly where the read count is zero), so
+# unit: detection is 0/0 under any positive rescaling (raw and rpm
+# are both zero exactly where the read count is zero), so
 # richness and its BP correlation are mathematically identical across units —
-# plotting it three times would just repeat the same number. It is computed
+# plotting it per unit would just repeat the same number. It is computed
 # once (from the raw counts) and reported/plotted on its own.
 #
 # Gene panel: same pooled-detection filter (>=10% of pooled samples) and
 # detector gate as 6_bp_saltgenes_load.R, derived once from the gene names and
-# reused for all three units so the three builds sum exactly the same
-# families.
+# reused for every unit so the builds sum exactly the same families.
 #
 # BP outcomes, baseline / low-salt visit only — SBP, DBP and HR only (MAP
 # dropped — it's a deterministic linear combination of SBP/DBP and adds no
@@ -51,7 +55,7 @@
 # FDR is applied "per row of the heatmap": within each (unit, outcome group)
 # combination, across just the outcomes shown in that one panel (e.g.
 # SBP+DBP for office; SBP+DBP+HR for a given ABPM period) — not pooled across
-# all outcomes. gene_load heatmaps show all three units (one row each per
+# all outcomes. gene_load heatmaps show every unit (one row each per
 # panel) so the unit comparison stays visible.
 #
 # RAAS: baseline renin, aldosterone and aldosterone/renin ratio (ARR), from
@@ -79,7 +83,7 @@ fmt_p <- function(p) {
 out_dir <- "results/2_trials/combined/bp_saltgenes_load_units"
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 
-units <- c("rpm", "raw", "copies_per_genome")
+units <- c("rpm", "raw")
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 1 — SAMPLE / CONDITION METADATA (POOLED ACROSS STUDIES)
@@ -89,15 +93,10 @@ beam_placebo <- readRDS("data/BEAM/demographics_BEAM.RDS") %>%
     filter(Treatment_group == "Placebo") %>%
     pull(ID)
 
-read_gene_profile <- function(path) {
-    read_tsv(path, show_col_types = FALSE) %>%
-        pivot_longer(-gene, names_to = "sample_id", values_to = "value") %>%
-        pivot_wider(names_from = gene, values_from = value)
-}
 
 # Gene panel derived once (same gene names regardless of unit).
-genes_salt_rpm <- read_gene_profile(profile_unit_path("SALT", "rpm"))
-genes_beam_rpm <- read_gene_profile(profile_unit_path("BEAM", "rpm"))
+genes_salt_rpm <- read_trial_profile("SALT", "rpm")
+genes_beam_rpm <- read_trial_profile("BEAM", "rpm")
 df_genes_rpm   <- bind_rows(genes_salt_rpm, genes_beam_rpm)
 gene_cols_all  <- profile_gene_gate(setdiff(names(df_genes_rpm), "sample_id"),
                                     include_paralog_mixed = TRUE)
@@ -150,8 +149,8 @@ cat(sprintf("Sex known for %d / %d baseline participants (%s)\n",
 
 # ── Gene prevalence filter — within pooled baseline samples ────────────────────
 # Fixed once from RPM (presence/absence is unit-invariant: raw, rpm and
-# copies_per_genome are all zero exactly where the read count is zero), then
-# reused for raw and copies_per_genome so all three builds sum the same genes.
+# are both zero exactly where the read count is zero), then reused for raw so
+# both builds sum the same genes.
 mat_rpm_baseline <- df_genes_rpm %>%
     filter(sample_id %in% baseline_meta$sample_id) %>%
     select(all_of(c("sample_id", gene_cols_all))) %>%
@@ -167,8 +166,8 @@ cat(sprintf("Genes passing detection filter (>=%.0f%% of pooled baseline samples
 
 # ── Build gene_load for one unit ───────────────────────────────────────────────
 build_gene_load <- function(unit) {
-    genes_salt <- read_gene_profile(profile_unit_path("SALT", unit))
-    genes_beam <- read_gene_profile(profile_unit_path("BEAM", unit))
+    genes_salt <- read_trial_profile("SALT", unit)
+    genes_beam <- read_trial_profile("BEAM", unit)
     mat_full   <- bind_rows(genes_salt, genes_beam) %>% column_to_rownames("sample_id")
 
     mat <- mat_full[baseline_meta$sample_id, gene_keep]
@@ -192,8 +191,8 @@ cat(sprintf("Baseline gene load built for %d unit(s), %d genes, %s participants 
 
 # ── Build gene_richness once (unit-invariant — see header) ─────────────────────
 build_gene_richness <- function() {
-    genes_salt <- read_gene_profile(profile_unit_path("SALT", "raw"))
-    genes_beam <- read_gene_profile(profile_unit_path("BEAM", "raw"))
+    genes_salt <- read_trial_profile("SALT", "raw")
+    genes_beam <- read_trial_profile("BEAM", "raw")
     mat_full   <- bind_rows(genes_salt, genes_beam) %>% column_to_rownames("sample_id")
 
     mat <- mat_full[baseline_meta$sample_id, gene_keep]
@@ -437,7 +436,7 @@ make_richness_heatmap <- function(res, sub_dir, method_lab) {
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 4 — RUN FOR EACH SUBSET x METHOD: ALL / PER STUDY / PER SEX, PEARSON / SPEARMAN
 # ══════════════════════════════════════════════════════════════════════════════
-# Gene load heatmaps show all three units (one row each) so the unit
+# Gene load heatmaps show every unit (one row each) so the unit
 # comparison is still visible — only the FDR correction was changed (now
 # computed within each unit x outcome-group "row/panel" shown, not pooled
 # across all 11 outcomes). Both Pearson (linear) and Spearman (rank, robust
