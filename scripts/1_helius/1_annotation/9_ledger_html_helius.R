@@ -23,9 +23,11 @@
 # definition, omnipresent genes included). The NaCl model is per genome, so
 # each bin's sum is its gene copies (raw_count) over the set, and a row's value
 # is the mean over all its HQ bins, bins without any set gene counted as 0.
-# The ratio is log2(mean osmotolerant / mean osmosensitive), left empty when
-# either mean is 0. The model's opu_permease feature, reported by the profile
-# as opuAB, is the annotation's opu_permease unit.
+# The ratio is log2 of mean osmotolerant over mean osmosensitive, each mean
+# plus half its smallest non-zero value across rows (the pseudocount rule of
+# scripts/nacl_scores.R), so rows that lack one set get a finite, extreme
+# ratio; the page marks those rows. The model's opu_permease feature, reported
+# by the profile as opuAB, is the annotation's opu_permease unit.
 
 library(tidyverse)
 library(jsonlite)
@@ -131,13 +133,15 @@ ledger_data <- function(label_col) {
         inner_join(bin_nacl, by = "bin_id") %>%
         group_by(label) %>%
         summarise(bins = n(), up = mean(up), down = mean(down), .groups = "drop") %>%
-        mutate(ratio = if_else(up > 0 & down > 0, log2(up / down), NA_real_),
+        mutate(one_sided = up == 0 | down == 0,
+               ratio  = log2((up + min(up[up > 0]) / 2) / (down + min(down[down > 0]) / 2)),
                s_up   = scales::rescale(up,   to = c(0, 1)),
                s_down = scales::rescale(down, to = c(0, 1)))
 
-    cat(sprintf("%s: %d rows, %d gene x row cells, %d genes; ratio defined for %d rows (range %.2f to %.2f)\n",
+    if (any(nacl$up == 0 & nacl$down == 0)) stop("a row has neither NaCl set")
+    cat(sprintf("%s: %d rows, %d gene x row cells, %d genes; ratio range %.2f to %.2f, %d rows lack one set\n",
                 label_col, length(row_order), nrow(cells), n_distinct(cells$gene),
-                sum(!is.na(nacl$ratio)), min(nacl$ratio, na.rm = TRUE), max(nacl$ratio, na.rm = TRUE)))
+                min(nacl$ratio), max(nacl$ratio), sum(nacl$one_sided)))
 
     # Detector trust travels with the ledger: a carrier call for a family whose
     # cutoff sits inside its paralog score range is not the same claim as one for
@@ -158,7 +162,7 @@ ledger_data <- function(label_col) {
         nacl_sets    = list(up = up_units, down = down_units),
         nacl         = nacl %>%
             transmute(genus = label, bins, up = round(up, 3), down = round(down, 3),
-                      ratio = round(ratio, 3), s_up = round(s_up, 4), s_down = round(s_down, 4))
+                      ratio = round(ratio, 3), one_sided, s_up = round(s_up, 4), s_down = round(s_down, 4))
     )
 }
 
