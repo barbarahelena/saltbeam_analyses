@@ -10,9 +10,11 @@
 #
 # Same summaries as scripts/1_helius/1_annotation/3_gene_by_genus_helius.R
 # (Section 2, all genera) and 4_gene_by_species_helius.R, but with every
-# classified species, not just the top 30. Rows are ordered by Ward's D
-# clustering on the per-gene-scaled profile; families beyond the 50 most
-# common are bucketed as "Other".
+# classified species, not just the top 30. Rows open sorted by the log2 ratio
+# below (highest first); Ward's D clustering on the per-gene-scaled profile and
+# A-Z are the other orders. Gene columns come in two blocks by the NaCl
+# model's direction (osmotolerant: direction_rho > 0, then osmosensitive),
+# each by model rank. Families beyond the 50 most common are bucketed as "Other".
 #
 # Input: the refdb v11 unit-level annotation (annotate_unit_*.tsv), reported
 # units only, on the same 12965 bins as the v9 run, so the bin table of
@@ -89,6 +91,16 @@ bin_nacl <- copies %>%
 unannotated <- setdiff(bins_labelled$bin_id, bin_nacl$bin_id)
 if (length(unannotated)) stop(length(unannotated), " HQ bins missing from the annotation")
 
+# Gene columns: osmotolerant block, then osmosensitive, each by model rank.
+# Annotation units carry the model's feature names (opu_permease included).
+gene_blocks <- read_tsv(nacl_shap_path, show_col_types = FALSE) %>%
+    filter(feature %in% unique(df_classified$gene)) %>%
+    transmute(gene = feature, rank,
+              block = if_else(direction_rho > 0, "osmotolerant", "osmosensitive")) %>%
+    arrange(block != "osmotolerant", rank)
+no_model <- setdiff(unique(df_classified$gene), gene_blocks$gene)
+if (length(no_model)) stop("gene columns without a NaCl-model feature: ", paste(no_model, collapse = ", "))
+
 # The page JS calls every row label "genus", so the JSON keys stay genus_*
 # for both pages.
 ledger_data <- function(label_col) {
@@ -146,7 +158,7 @@ ledger_data <- function(label_col) {
     # Detector trust travels with the ledger: a carrier call for a family whose
     # cutoff sits inside its paralog score range is not the same claim as one for
     # a cleanly separated family, and the page says which is which.
-    gene_list <- sort(unique(cells$gene))
+    gene_list <- gene_blocks$gene[gene_blocks$gene %in% cells$gene]
     det       <- detector_table()
     gene_det  <- coalesce(det$detector_class[match(gene_list, det$family)],
                           "uncalibrated")
@@ -154,6 +166,8 @@ ledger_data <- function(label_col) {
     list(
         genes         = gene_list,
         gene_detector = as.list(setNames(gene_det, gene_list)),
+        gene_block    = as.list(setNames(gene_blocks$block[match(gene_list, gene_blocks$gene)],
+                                         gene_list)),
         genus_order  = row_order,
         genus_family = as.list(setNames(family$family, family$label)),
         top_families = top_families,
