@@ -350,8 +350,8 @@
     --cell-h: 17px;
     --sum-w: 30px;
     display: grid;
-    grid-template-columns: var(--swatch-w) var(--label-w) repeat(var(--n-genes), var(--cell-w))
-                           repeat(var(--n-sum, 0), var(--sum-w));
+    grid-template-columns: var(--swatch-w) var(--label-w) repeat(var(--n-sum, 0), var(--sum-w))
+                           repeat(var(--n-genes), var(--cell-w));
     align-items: stretch;
   }
 
@@ -411,7 +411,7 @@
     font-size: 10.5px;
     color: var(--ink);
   }
-  .sum-first, .block-first { border-left: 2px solid var(--border-strong); }
+  .genes-first, .block-first { border-left: 2px solid var(--border-strong); }
   /* Gene blocks: a coloured bar under each label, orange for osmotolerant and
      blue for osmosensitive, the two ends of the ratio column's scale. */
   .head-gene[data-block]::after {
@@ -828,6 +828,15 @@ function buildGrid() {
   corner.className = 'head-corner';
   headRow.appendChild(corner);
 
+  sumCols.forEach(sc => {
+    const hc = document.createElement('div');
+    hc.className = 'head-gene head-sum';
+    hc.title = sc.title;
+    const span = document.createElement('span');
+    span.textContent = sc.label;
+    hc.appendChild(span);
+    headRow.appendChild(hc);
+  });
   for (const g of genes) {
     const hc = document.createElement('div');
     hc.className = 'head-gene';
@@ -838,15 +847,6 @@ function buildGrid() {
     hc.appendChild(span);
     headRow.appendChild(hc);
   }
-  sumCols.forEach((sc, i) => {
-    const hc = document.createElement('div');
-    hc.className = 'head-gene head-sum';
-    hc.title = sc.title;
-    const span = document.createElement('span');
-    span.textContent = sc.label;
-    hc.appendChild(span);
-    headRow.appendChild(hc);
-  });
   grid.appendChild(headRow);
 
   const rowEls = {};
@@ -869,11 +869,22 @@ function buildGrid() {
     label.innerHTML = escapeHtml(genus);
     row.appendChild(label);
 
+    const nr = naclMap[genus];
+    sumCols.forEach(sc => {
+      const scell = document.createElement('div');
+      scell.className = 'scell';
+      scell.dataset.key = sc.key;
+      scell.dataset.genus = genus;
+      scell.style.background = sumFill(sc.key, nr) || 'var(--surface)';
+      row.appendChild(scell);
+    });
+
     const cellsByGene = cellMap[genus] || {};
     for (const gene of genes) {
       const c = cellsByGene[gene];
       const hc = document.createElement('div');
-      hc.className = 'hcell' + (gene === firstSensitive ? ' block-first' : '');
+      hc.className = 'hcell' + (gene === firstSensitive ? ' block-first' : '')
+        + (gene === genes[0] && sumCols.length ? ' genes-first' : '');
       hc.dataset.gene = gene;
       hc.dataset.genus = genus;
       if (c) {
@@ -887,16 +898,6 @@ function buildGrid() {
       }
       row.appendChild(hc);
     }
-
-    const nr = naclMap[genus];
-    sumCols.forEach((sc, i) => {
-      const scell = document.createElement('div');
-      scell.className = 'scell' + (i === 0 ? ' sum-first' : '');
-      scell.dataset.key = sc.key;
-      scell.dataset.genus = genus;
-      scell.style.background = sumFill(sc.key, nr) || 'var(--surface)';
-      row.appendChild(scell);
-    });
 
     grid.appendChild(row);
     rowEls[genus] = row;
