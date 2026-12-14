@@ -341,8 +341,6 @@
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: 0;
-    overflow: auto;
-    max-height: 74vh;
   }
 
   .cols {
@@ -357,9 +355,13 @@
     align-items: stretch;
   }
 
+  /* One strip across all columns, pinned under the controls bar while the
+     page scrolls; a single background lets the slanted labels overlap their
+     neighbours. --controls-h is set from the bar's height in the script. */
   .head-row {
+    grid-column: 1 / -1;
     position: sticky;
-    top: 0;
+    top: var(--controls-h, 0px);
     z-index: 20;
     background: var(--surface);
     border-bottom: 1px solid var(--border-strong);
@@ -820,7 +822,7 @@ function buildGrid() {
   const headRow = document.createElement('div');
   headRow.className = 'head-row cols';
   headRow.style.setProperty('--n-genes', genes.length);
-  headRow.style.display = 'contents';
+  headRow.style.setProperty('--n-sum', sumCols.length);
 
   const corner = document.createElement('div');
   corner.className = 'head-corner';
@@ -903,6 +905,14 @@ function buildGrid() {
 }
 
 let rowEls = buildGrid();
+
+// Pin the gene-label strip just below the sticky controls bar.
+const controlsBar = document.querySelector('.controls');
+function setControlsHeight() {
+  document.documentElement.style.setProperty('--controls-h', controlsBar.offsetHeight + 'px');
+}
+setControlsHeight();
+window.addEventListener('resize', setControlsHeight);
 
 // ── Tooltip via delegation ─────────────────────────────────────────────
 const tooltip = document.getElementById('tooltip');
