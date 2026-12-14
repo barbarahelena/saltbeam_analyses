@@ -37,9 +37,7 @@ library(jsonlite)
 out_dir <- "results/1_helius/1_annotation/saltgenes_assembly_helius"
 max_family_colours <- 50
 
-# Detector quality: scripts/detector_classes.R, on the v11 annotate-scale
-# benchmark. No family is dropped; callers that make a directional claim
-# should use genes_unusable_for("presence"|"absence") explicitly.
+# scripts/detector_classes.R reads the v11 unit-level annotation.
 source("scripts/detector_classes.R")
 use_annotate_refdb("v11")
 source("scripts/bin_quality.R")
@@ -155,17 +153,10 @@ ledger_data <- function(label_col) {
                 label_col, length(row_order), nrow(cells), n_distinct(cells$gene),
                 min(nacl$ratio), max(nacl$ratio), sum(nacl$one_sided)))
 
-    # Detector trust travels with the ledger: a carrier call for a family whose
-    # cutoff sits inside its paralog score range is not the same claim as one for
-    # a cleanly separated family, and the page says which is which.
     gene_list <- gene_blocks$gene[gene_blocks$gene %in% cells$gene]
-    det       <- detector_table()
-    gene_det  <- coalesce(det$detector_class[match(gene_list, det$family)],
-                          "uncalibrated")
 
     list(
         genes         = gene_list,
-        gene_detector = as.list(setNames(gene_det, gene_list)),
         gene_block    = as.list(setNames(gene_blocks$block[match(gene_list, gene_blocks$gene)],
                                          gene_list)),
         genus_order  = row_order,
