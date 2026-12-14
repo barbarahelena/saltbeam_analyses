@@ -10,7 +10,7 @@
 #      the rise in urinary sodium, and does the baseline score predict the
 #      BP rise?
 #
-# Scores: the six of scripts/nacl_scores.R on all 22 genes the v11 profile
+# Scores: the five of scripts/nacl_scores.R on all 22 genes the v11 profile
 # reports. Samples with < 2M profiled reads are dropped (the public rule;
 # all SALT-3 samples reach the 10M cap, BEAM has shallower ones). Analysis
 # scale: log10 sums, log2 ratio, one pseudocount per score over all trial
@@ -31,7 +31,8 @@
 # B. Population as 3_saltgenes_persample.R (paired, SALT-3 all groups + BEAM
 #    placebo). lmer(score ~ salt + (1|participant)) per study, and pooled with
 #    study as a fixed effect; paired Wilcoxon as a check. FDR within subset
-#    across the six scores.
+#    across the five scores. The sodium sensitivity scores
+#    (nacl_sodium_sens_cols) are tested here too, with their own FDR.
 # C. Population as 6_bp_saltgenes_load.R: SALT-3 Healthy + BEAM placebo.
 #    Spearman of delta score (high - low) vs delta BP (office SBP/DBP as in
 #    script 6, 24h ABPM SBP/DBP) and delta 24h urinary sodium, per study and
@@ -103,7 +104,7 @@ beam_placebo <- readRDS("data/BEAM/demographics_BEAM.RDS") %>%
 scores <- genes_wide %>%
     filter(!sample_id %in% shallow$sample_id) %>%
     add_nacl_scores(genes, sets) %>%
-    select(sample_id, all_of(nacl_score_cols)) %>%
+    select(sample_id, all_of(c(nacl_score_cols, nacl_sodium_sens_cols))) %>%
     nacl_to_log() %>%
     mutate(study = if_else(grepl("^BEAM_", sample_id), "BEAM", "SALT-3"),
            participant_id = if_else(study == "BEAM", str_remove(sample_id, "_V[0-9]+$"),
@@ -267,14 +268,16 @@ fit_salt <- function(d, score, pooled) {
            pval = ct["salthigh", "Pr(>|t|)"], p_wilcoxon = wt$p.value)
 }
 
+b_scores <- c(nacl_score_cols, nacl_sodium_sens_cols)
 res_b <- bind_rows(
-    map_dfr(nacl_score_cols, ~ fit_salt(scores %>% filter(study == "SALT-3"), .x, FALSE)) %>%
+    map_dfr(b_scores, ~ fit_salt(scores %>% filter(study == "SALT-3"), .x, FALSE)) %>%
         mutate(subset = "SALT-3"),
-    map_dfr(nacl_score_cols, ~ fit_salt(scores %>% filter(study == "BEAM"), .x, FALSE)) %>%
+    map_dfr(b_scores, ~ fit_salt(scores %>% filter(study == "BEAM"), .x, FALSE)) %>%
         mutate(subset = "BEAM placebo"),
-    map_dfr(nacl_score_cols, ~ fit_salt(scores, .x, TRUE)) %>% mutate(subset = "Pooled")
+    map_dfr(b_scores, ~ fit_salt(scores, .x, TRUE)) %>% mutate(subset = "Pooled")
 ) %>%
-    group_by(subset) %>% mutate(qval = p.adjust(pval, "fdr")) %>% ungroup() %>%
+    mutate(sensitivity = score %in% nacl_sodium_sens_cols) %>%
+    group_by(subset, sensitivity) %>% mutate(qval = p.adjust(pval, "fdr")) %>% ungroup() %>%
     mutate(sig = sig_mark(qval, pval)) %>%
     relocate(subset)
 write.csv2(res_b, file.path(out_dir, "B_salt_effect_lmm.csv"), row.names = FALSE)

@@ -8,7 +8,7 @@
 # cardiometabolic outcomes and sodium intake in HELIUS, at each visit and in
 # their change between visits?
 #
-# Scores: the six of scripts/nacl_scores.R, on all 22 genes the v11 profile
+# Scores: the five of scripts/nacl_scores.R, on all 22 genes the v11 profile
 # reports (no detector gate beyond the release, no omnipresence filter, no
 # per-gene detection filter: the sums are defined on the full set, as in the
 # public analysis). Analysis scale: log10 sums, log2 ratio, then z-scored, so
@@ -24,7 +24,8 @@
 #    Continuous BP excludes antihypertensive users (as 1a/1b).
 #    Sodium intake (FFQ, mg/1000 kcal; baseline, Dutch and Surinamese only,
 #    plausible energy reporters as in script 7) is a separate family: it is
-#    an exposure, so its rho is reported on its own.
+#    an exposure, so its rho is reported on its own. The sodium sensitivity
+#    scores (nacl_sodium_sens_cols) are added there, with their own FDR.
 #
 # B. Change on change, participants sequenced at both visits
 #    Spearman rho, delta score vs delta outcome (continuous outcomes), and
@@ -34,7 +35,7 @@
 #    drugs at either visit.
 #
 # FDR: per outcome PANEL (scripts/outcome_panels.R), separately for each
-# timepoint/analysis and for Spearman vs the adjusted model, across the six
+# timepoint/analysis and for Spearman vs the adjusted model, across the five
 # scores and the panel's outcomes.
 #
 # Cohort: SALTBEAM_HELIUS_COHORT (all / nodm / nodrugs), see
@@ -91,7 +92,7 @@ cat(sprintf("Samples dropped for < %.0fM profiled reads: %d\n", min_reads / 1e6,
 scores <- genes_wide %>%
     filter(!sampleID %in% shallow) %>%
     add_nacl_scores(genes, sets) %>%
-    select(sampleID, all_of(nacl_score_cols)) %>%
+    select(sampleID, all_of(c(nacl_score_cols, nacl_sodium_sens_cols))) %>%
     left_join(depth, by = "sampleID")
 
 clin <- helius_clinical() %>%
@@ -104,13 +105,15 @@ df <- clin %>%
     inner_join(scores, by = "sampleID") %>%
     nacl_to_log() %>%                 # one pseudocount across both visits
     group_by(timepoint) %>%
-    mutate(across(all_of(nacl_score_cols), ~ as.numeric(scale(.x)), .names = "{.col}_z")) %>%
+    mutate(across(all_of(c(nacl_score_cols, nacl_sodium_sens_cols)), ~ as.numeric(scale(.x)),
+                  .names = "{.col}_z")) %>%
     ungroup()
 
 cat(sprintf("Samples with scores and clinical data: %d (%s)\n", nrow(df),
             paste(names(table(df$timepoint)), table(df$timepoint), sep = " ", collapse = ", ")))
 
-write.csv2(df %>% select(ID, sampleID, timepoint, reads_profiled, all_of(nacl_score_cols)),
+write.csv2(df %>% select(ID, sampleID, timepoint, reads_profiled,
+                         all_of(c(nacl_score_cols, nacl_sodium_sens_cols))),
            file.path(out_dir, "scores_per_sample.csv"), row.names = FALSE)
 
 cat("\nScore medians (log scale) by timepoint:\n")
@@ -188,13 +191,15 @@ sp_cross <- map_dfr(cross, "spearman") %>%
 lm_cross <- map_dfr(cross, "lm") %>%
     add_outcome_panel() %>% panel_fdr(within = "timepoint")
 
-# Sodium intake: one family of its own, across the six scores.
-sp_sodium <- map_dfr(nacl_score_cols, function(s) {
+# Sodium intake: one family of its own across the five scores; the sodium
+# sensitivity scores get their own FDR.
+sp_sodium <- map_dfr(c(nacl_score_cols, nacl_sodium_sens_cols), function(s) {
     d <- df %>% filter(timepoint == "baseline")
     spearman_row(d[[paste0(s, "_z")]], d$sodium_d) %>% mutate(score = s)
 }) %>%
     mutate(outcome = "sodium_d", timepoint = "baseline",
-           qval = p.adjust(pval, "fdr"))
+           sensitivity = score %in% nacl_sodium_sens_cols) %>%
+    group_by(sensitivity) %>% mutate(qval = p.adjust(pval, "fdr")) %>% ungroup()
 
 write.csv2(sp_cross, file.path(out_dir, "spearman_cross_sectional.csv"), row.names = FALSE)
 write.csv2(lm_cross, file.path(out_dir, "lm_cross_sectional.csv"), row.names = FALSE)
@@ -211,7 +216,8 @@ print(as.data.frame(lm_cross %>%
                         arrange(timepoint, score, pval)),
       row.names = FALSE, digits = 3)
 cat("\nSodium intake (FFQ, mg/1000 kcal), baseline:\n")
-print(as.data.frame(sp_sodium %>% select(score, n, rho, pval, qval)), row.names = FALSE, digits = 3)
+print(as.data.frame(sp_sodium %>% select(score, sensitivity, n, rho, pval, qval)),
+      row.names = FALSE, digits = 3)
 
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 4 — B. CHANGE ON CHANGE
