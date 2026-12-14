@@ -8,11 +8,24 @@
 # Only the `const DATA = {...};` line in each page is replaced; layout, styling
 # and JS stay as they are in docs/.
 #
-# Same inputs and summaries as scripts/1_helius/1_annotation/3_gene_by_genus_helius.R
+# Same summaries as scripts/1_helius/1_annotation/3_gene_by_genus_helius.R
 # (Section 2, all genera) and 4_gene_by_species_helius.R, but with every
 # classified species, not just the top 30. Rows are ordered by Ward's D
 # clustering on the per-gene-scaled profile; families beyond the 50 most
 # common are bucketed as "Other".
+#
+# Input: the refdb v11 unit-level annotation (annotate_unit_*.tsv), reported
+# units only, on the same 12965 bins as the v9 run, so the bin table of
+# script 1 still applies.
+#
+# NaCl summary columns: per row, the osmotolerant and osmosensitive sums and
+# their log2 ratio, with the sets of scripts/nacl_scores.R (the public
+# definition, omnipresent genes included). The NaCl model is per genome, so
+# each bin's sum is its gene copies (raw_count) over the set, and a row's value
+# is the mean over all its HQ bins, bins without any set gene counted as 0.
+# The ratio is log2(mean osmotolerant / mean osmosensitive), left empty when
+# either mean is 0. The model's opu_permease feature, reported by the profile
+# as opuAB, is the annotation's opu_permease unit.
 
 library(tidyverse)
 library(jsonlite)
@@ -20,26 +33,23 @@ library(jsonlite)
 out_dir <- "results/1_helius/1_annotation/saltgenes_assembly_helius"
 max_family_colours <- 50
 
-# Detector quality: scripts/detector_classes.R, which pins the annotate-scale
-# benchmark to the refdb version that built annotate_gene_counts.tsv (v9).
-# No family is dropped — the old F1 gate read
-# the PER-READ benchmark, the wrong scale for annotate, and cut 19 of 43 families
-# asymmetrically across mechanism classes. Callers that make a directional claim
+# Detector quality: scripts/detector_classes.R, on the v11 annotate-scale
+# benchmark. No family is dropped; callers that make a directional claim
 # should use genes_unusable_for("presence"|"absence") explicitly.
 source("scripts/detector_classes.R")
+use_annotate_refdb("v11")
 source("scripts/bin_quality.R")
 # Families carried by most bins add no taxonomic contrast; see the header there
 # for the cut and for the three families whose phenotype signal goes with them.
 source("scripts/omnipresent_genes.R")
 genes_excluded <- omnipresent_genes
+source("scripts/profile_detectors.R")
+source("scripts/nacl_scores.R")
 
 bin_hq <- read_csv2(file.path(out_dir, "bin_annotation_merged.csv"), show_col_types = FALSE) %>%
     filter_bin_quality()
 
-df_classified <- read_tsv("data/HELIUS/annotate_gene_counts.tsv", show_col_types = FALSE) %>%
-    pivot_longer(-gene, names_to = "bin_id", values_to = "value") %>%
-    filter(!gene %in% genes_excluded, value > 0) %>%
-    inner_join(bin_hq, by = "bin_id") %>%
+bins_labelled <- bin_hq %>%
     filter(!is.na(genus) | !is.na(phylum)) %>%
     mutate(
         genus_label = coalesce(genus, paste0("Unclassified (", phylum, ")")),
@@ -49,6 +59,33 @@ df_classified <- read_tsv("data/HELIUS/annotate_gene_counts.tsv", show_col_types
             TRUE            ~ paste0("Unclassified (", phylum, ")")
         )
     )
+
+df_classified <- read_annotate_units("HELIUS", "copies_per_kb") %>%
+    pivot_longer(-gene, names_to = "bin_id", values_to = "value") %>%
+    filter(!gene %in% genes_excluded, value > 0) %>%
+    inner_join(bins_labelled, by = "bin_id")
+
+# ── NaCl summary per bin ─────────────────────────────────────────────────────
+nacl_sets  <- report_nacl_sets(nacl_gene_sets(profile_reported_units()))
+annot_unit <- c(opuAB = "opu_permease")
+set_units  <- function(set) {
+    g <- nacl_sets$gene[nacl_sets$main_set %in% set]
+    coalesce(unname(annot_unit[g]), g)
+}
+up_units   <- set_units("nacl_up")
+down_units <- set_units("nacl_down")
+
+copies <- read_annotate_units("HELIUS", "raw_count")
+missing <- setdiff(c(up_units, down_units), copies$gene)
+if (length(missing)) stop("NaCl set units not reported by the annotation: ",
+                          paste(missing, collapse = ", "))
+bin_nacl <- copies %>%
+    pivot_longer(-gene, names_to = "bin_id", values_to = "copies") %>%
+    group_by(bin_id) %>%
+    summarise(up   = sum(copies[gene %in% up_units]),
+              down = sum(copies[gene %in% down_units]), .groups = "drop")
+unannotated <- setdiff(bins_labelled$bin_id, bin_nacl$bin_id)
+if (length(unannotated)) stop(length(unannotated), " HQ bins missing from the annotation")
 
 # The page JS calls every row label "genus", so the JSON keys stay genus_*
 # for both pages.
@@ -86,8 +123,21 @@ ledger_data <- function(label_col) {
         mutate(family = if_else(family %in% top_families, family, "Other")) %>%
         arrange(label)
 
-    cat(sprintf("%s: %d rows, %d gene x row cells, %d genes\n",
-                label_col, length(row_order), nrow(cells), n_distinct(cells$gene)))
+    # Means over every HQ bin of the row; up and down rescaled to [0, 1]
+    # across rows like a gene column, the ratio kept on its log2 scale.
+    nacl <- bins_labelled %>%
+        rename(label = all_of(label_col)) %>%
+        filter(label %in% row_order) %>%
+        inner_join(bin_nacl, by = "bin_id") %>%
+        group_by(label) %>%
+        summarise(bins = n(), up = mean(up), down = mean(down), .groups = "drop") %>%
+        mutate(ratio = if_else(up > 0 & down > 0, log2(up / down), NA_real_),
+               s_up   = scales::rescale(up,   to = c(0, 1)),
+               s_down = scales::rescale(down, to = c(0, 1)))
+
+    cat(sprintf("%s: %d rows, %d gene x row cells, %d genes; ratio defined for %d rows (range %.2f to %.2f)\n",
+                label_col, length(row_order), nrow(cells), n_distinct(cells$gene),
+                sum(!is.na(nacl$ratio)), min(nacl$ratio, na.rm = TRUE), max(nacl$ratio, na.rm = TRUE)))
 
     # Detector trust travels with the ledger: a carrier call for a family whose
     # cutoff sits inside its paralog score range is not the same claim as one for
@@ -104,7 +154,11 @@ ledger_data <- function(label_col) {
         genus_family = as.list(setNames(family$family, family$label)),
         top_families = top_families,
         cells        = cells %>%
-            transmute(gene, genus = label, n, v = round(v, 3), s = round(s, 4))
+            transmute(gene, genus = label, n, v = round(v, 3), s = round(s, 4)),
+        nacl_sets    = list(up = up_units, down = down_units),
+        nacl         = nacl %>%
+            transmute(genus = label, bins, up = round(up, 3), down = round(down, 3),
+                      ratio = round(ratio, 3), s_up = round(s_up, 4), s_down = round(s_down, 4))
     )
 }
 
@@ -113,7 +167,8 @@ inject_data <- function(html_path, data) {
     data_line <- grep("^const DATA = ", html)
     stopifnot(length(data_line) == 1)
     html[data_line] <- paste0("const DATA = ",
-                              toJSON(data, dataframe = "rows", auto_unbox = TRUE, digits = NA),
+                              toJSON(data, dataframe = "rows", auto_unbox = TRUE,
+                                     digits = NA, na = "null"),
                               ";")
     write_lines(html, html_path)
     cat("Updated:", html_path, "\n")

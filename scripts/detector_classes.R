@@ -272,7 +272,7 @@ zero_observation_upper_bound <- function(n_surveyed, sens, alpha = 0.05) {
 }
 
 # ══════════════════════════════════════════════════════════════════════════════
-# Section 3: Reading the v11 unit-level annotation (SALT-3, BEAM)
+# Section 3: Reading the v11 unit-level annotation (SALT-3, BEAM, HELIUS)
 # ══════════════════════════════════════════════════════════════════════════════
 
 # Wide unit x bin matrix (first column `gene`, so callers written for
@@ -280,7 +280,7 @@ zero_observation_upper_bound <- function(n_surveyed, sens, alpha = 0.05) {
 # matrix and the release disagree on which units carry values.
 #   value = "copies_per_kb" (same unit as the old annotate_gene_counts.tsv) or
 #           "raw_count" (copies per bin)
-read_annotate_units <- function(cohort = c("SALT", "BEAM"),
+read_annotate_units <- function(cohort = c("SALT", "BEAM", "HELIUS"),
                                 value = c("copies_per_kb", "raw_count")) {
     cohort <- match.arg(cohort)
     value  <- match.arg(value)
