@@ -403,6 +403,8 @@
     color: var(--ink);
   }
   .sum-first { border-left: 2px solid var(--border-strong); }
+  /* the detector marks (° ?) belong to gene columns only */
+  .head-sum span::after { content: none !important; }
   .scell {
     border-bottom: 1px solid var(--border);
     border-right: 1px solid rgba(255,255,255,0.5);
@@ -809,7 +811,7 @@ function buildGrid() {
   }
   sumCols.forEach((sc, i) => {
     const hc = document.createElement('div');
-    hc.className = 'head-gene head-sum' + (i === 0 ? ' sum-first' : '');
+    hc.className = 'head-gene head-sum';
     hc.title = sc.title;
     const span = document.createElement('span');
     span.textContent = sc.label;
