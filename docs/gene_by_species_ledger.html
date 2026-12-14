@@ -358,7 +358,7 @@
   }
 
   .head-gene {
-    height: 66px;
+    height: 72px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -380,10 +380,16 @@
     font-size: 10.5px;
     color: var(--ink-secondary);
     white-space: nowrap;
-    /* Pivot at the label's own center, centered over its column — rotating
-       around the edge instead (as hjust=1 would) leaves half the rotated
-       glyph hanging below the header box, overlapping the first data row. */
-    transform-origin: center;
+    line-height: 1;
+    /* The label starts at its column's center and rises to the right: the
+       pivot is the left-middle point of the text, placed at the column center
+       just above the header's bottom edge, so the end nearest the data sits
+       over its own column whatever the label's length, and the rotated
+       glyphs stay inside the header box. */
+    position: absolute;
+    left: 50%;
+    bottom: 9px;
+    transform-origin: 0 50%;
     transform: rotate(-45deg);
   }
 
