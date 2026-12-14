@@ -3,8 +3,8 @@
 #
 # Refreshes the data embedded in the two interactive HTML heatmaps served via
 # GitHub Pages:
-#   docs/gene_by_genus_ledger.html
-#   docs/gene_by_species_ledger.html
+#   docs/osmoadaptation_by_genus.html
+#   docs/osmoadaptation_by_species.html
 # Only the `const DATA = {...};` line in each page is replaced; layout, styling
 # and JS stay as they are in docs/.
 #
@@ -174,5 +174,5 @@ inject_data <- function(html_path, data) {
     cat("Updated:", html_path, "\n")
 }
 
-inject_data("docs/gene_by_genus_ledger.html",   ledger_data("genus_label"))
-inject_data("docs/gene_by_species_ledger.html", ledger_data("species_label"))
+inject_data("docs/osmoadaptation_by_genus.html",   ledger_data("genus_label"))
+inject_data("docs/osmoadaptation_by_species.html", ledger_data("species_label"))
