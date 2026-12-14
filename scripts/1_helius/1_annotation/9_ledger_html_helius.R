@@ -30,6 +30,11 @@
 # scripts/nacl_scores.R), so rows that lack one set get a finite, extreme
 # ratio; the page marks those rows. The model's opu_permease feature, reported
 # by the profile as opuAB, is the annotation's opu_permease unit.
+#
+# NaCl max column: the NaCl model's prediction per bin (highest % w/v NaCl a
+# salt-out strain grows at, data/HELIUS/helius_bins_nacl_predictions.tsv), as
+# the mean over the row's HQ bins, with the range across them. Bins the model
+# flags as salt-in-like are out of its domain; the tooltip counts them.
 
 library(tidyverse)
 library(jsonlite)
@@ -89,6 +94,13 @@ bin_nacl <- copies %>%
 unannotated <- setdiff(bins_labelled$bin_id, bin_nacl$bin_id)
 if (length(unannotated)) stop(length(unannotated), " HQ bins missing from the annotation")
 
+bin_pred <- read_tsv("data/HELIUS/helius_bins_nacl_predictions.tsv", comment = "#",
+                     show_col_types = FALSE) %>%
+    transmute(bin_id = genome, pred = nacl_max_pred,
+              salt_in = str_detect(flags, "salt_in_like"))
+unpredicted <- setdiff(bins_labelled$bin_id, bin_pred$bin_id)
+if (length(unpredicted)) stop(length(unpredicted), " HQ bins missing from the NaCl predictions")
+
 # Gene columns: osmotolerant block, then osmosensitive, each by model rank.
 # Annotation units carry the model's feature names (opu_permease included).
 gene_blocks <- read_tsv(nacl_shap_path, show_col_types = FALSE) %>%
@@ -141,17 +153,23 @@ ledger_data <- function(label_col) {
         rename(label = all_of(label_col)) %>%
         filter(label %in% row_order) %>%
         inner_join(bin_nacl, by = "bin_id") %>%
+        inner_join(bin_pred, by = "bin_id") %>%
         group_by(label) %>%
-        summarise(bins = n(), up = mean(up), down = mean(down), .groups = "drop") %>%
+        summarise(bins = n(), up = mean(up), down = mean(down),
+                  pred_min = min(pred), pred_max = max(pred), pred = mean(pred),
+                  salt_in = sum(salt_in), .groups = "drop") %>%
         mutate(one_sided = up == 0 | down == 0,
                ratio  = log2((up + min(up[up > 0]) / 2) / (down + min(down[down > 0]) / 2)),
                s_up   = scales::rescale(up,   to = c(0, 1)),
-               s_down = scales::rescale(down, to = c(0, 1)))
+               s_down = scales::rescale(down, to = c(0, 1)),
+               s_pred = scales::rescale(pred, to = c(0, 1)))
 
     if (any(nacl$up == 0 & nacl$down == 0)) stop("a row has neither NaCl set")
-    cat(sprintf("%s: %d rows, %d gene x row cells, %d genes; ratio range %.2f to %.2f, %d rows lack one set\n",
+    cat(sprintf("%s: %d rows, %d gene x row cells, %d genes; ratio range %.2f to %.2f, %d rows lack one set; NaCl max %.1f to %.1f%%, Spearman with ratio %.2f\n",
                 label_col, length(row_order), nrow(cells), n_distinct(cells$gene),
-                min(nacl$ratio), max(nacl$ratio), sum(nacl$one_sided)))
+                min(nacl$ratio), max(nacl$ratio), sum(nacl$one_sided),
+                min(nacl$pred), max(nacl$pred),
+                cor(nacl$pred, nacl$ratio, method = "spearman")))
 
     gene_list <- gene_blocks$gene[gene_blocks$gene %in% cells$gene]
 
@@ -167,7 +185,9 @@ ledger_data <- function(label_col) {
         nacl_sets    = list(up = up_units, down = down_units),
         nacl         = nacl %>%
             transmute(genus = label, bins, up = round(up, 3), down = round(down, 3),
-                      ratio = round(ratio, 3), one_sided, s_up = round(s_up, 4), s_down = round(s_down, 4))
+                      ratio = round(ratio, 3), one_sided, s_up = round(s_up, 4), s_down = round(s_down, 4),
+                      pred = round(pred, 2), pred_min = round(pred_min, 2), pred_max = round(pred_max, 2),
+                      salt_in, s_pred = round(s_pred, 4))
     )
 }
 
